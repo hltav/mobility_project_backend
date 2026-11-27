@@ -377,6 +377,56 @@ func TestPredictionLuaLeaseConcurrentAcquisitionAndTokenOwnership(t *testing.T) 
 	})
 }
 
+func TestPredictionLuaEarlyRefreshSuccessCooldown(t *testing.T) {
+	c, _ := isolatedPredictionClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const (
+		base            = "sptrans:prediction:v1:cl:2506:sl:1"
+		lease           = 5 * time.Second
+		minInterval     = 600 * time.Millisecond
+		successInterval = 300 * time.Millisecond
+		maxBackoff      = 2 * time.Second
+		successToken    = "early-success-token-123456"
+		failureToken    = "early-failure-token-123456"
+		recoveryToken   = "early-recovery-token-123456"
+	)
+	acquire := func(token string) (bool, error) {
+		return c.AcquirePredictionLease(ctx, 2506, 1, token, lease, minInterval)
+	}
+	finish := func(token string, failed bool, wantTTL time.Duration) {
+		t.Helper()
+		started := time.Now()
+		luaRequire(t, func() (bool, error) {
+			return c.FinishPredictionLease(ctx, 2506, 1, token, failed, minInterval, maxBackoff, successInterval)
+		})
+		ttl, err := c.rdb.PTTL(ctx, base+":cooldown").Result()
+		// Account for both round trips and Valkey's millisecond precision.
+		if err != nil || ttl <= 0 || ttl > wantTTL || ttl < wantTTL-time.Since(started)-2*time.Millisecond {
+			t.Fatalf("cooldown after failed=%t: PTTL %s, expected at most %s, error %v", failed, ttl, wantTTL, err)
+		}
+	}
+
+	luaRequire(t, func() (bool, error) { return acquire(successToken) })
+	finish(successToken, false, successInterval)
+	if acquired, err := acquire(failureToken); err != nil || acquired {
+		t.Fatalf("acquisition during success cooldown: acquired=%t, error %v", acquired, err)
+	}
+	waitPredictionKeyExpiry(t, c, base+":cooldown")
+	luaRequire(t, func() (bool, error) { return acquire(failureToken) })
+
+	finish(failureToken, true, 2*minInterval)
+	if count, err := c.rdb.Get(ctx, base+":failures").Int(); err != nil || count != 1 {
+		t.Fatalf("failure counter after backoff: count=%d, error %v", count, err)
+	}
+	waitPredictionKeyExpiry(t, c, base+":cooldown")
+	luaRequire(t, func() (bool, error) { return acquire(recoveryToken) })
+	finish(recoveryToken, false, successInterval)
+	if count, err := c.rdb.Exists(ctx, base+":failures").Result(); err != nil || count != 0 {
+		t.Fatalf("failure counter after success: keys=%d, error %v", count, err)
+	}
+}
+
 func TestPredictionLuaBackoffCapResetAndExpiredOwner(t *testing.T) {
 	c, _ := isolatedPredictionClient(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

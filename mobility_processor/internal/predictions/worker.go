@@ -19,6 +19,8 @@ func CollectionEnabled(value string) bool { return value == "true" }
 
 type demand struct{ seen, attempted time.Time }
 
+const demandRetryInterval = 5 * time.Second
+
 // DemandWorker owns one collection loop, never a goroutine per request/line.
 // Demand is bounded, process-local and contains only operational CLs and times.
 type DemandWorker struct {
@@ -36,7 +38,7 @@ func NewDemandWorker(collector DemandCollector, resolver DirectionResolver) (*De
 		return nil, ErrConfiguration
 	}
 	return &DemandWorker{collector: collector, resolver: resolver, lines: make(map[int]demand), now: time.Now,
-		ttl: 2 * time.Minute, interval: time.Second, retry: 5 * time.Second, limit: 256}, nil
+		ttl: 2 * time.Minute, interval: time.Second, retry: demandRetryInterval, limit: 256}, nil
 }
 
 // RecordDemand performs no I/O and never waits for collection or provider data.

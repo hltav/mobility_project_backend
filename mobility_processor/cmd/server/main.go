@@ -72,24 +72,22 @@ func main() {
 		}
 	}()
 	if predictions.CollectionEnabled(os.Getenv("SPTRANS_PREDICTIONS_ENABLED")) {
-		snapshots, cacheErr := cache.NewPredictionCache(valkeyClient, cache.PredictionCacheOptions{})
-		if cacheErr != nil {
+		options, optionsErr := predictions.ParseRefreshOptions(os.Getenv("SPTRANS_PREDICTIONS_REFRESH_AHEAD"),
+			os.Getenv("SPTRANS_PREDICTIONS_REFRESH_INTERVAL"))
+		options.MaxConcurrent = 1
+		if optionsErr != nil {
+			log.Print("[predictions] disabled: invalid refresh durations")
+		} else if snapshots, cacheErr := cache.NewPredictionCache(valkeyClient, cache.PredictionCacheOptions{}); cacheErr != nil {
 			log.Print("[predictions] disabled: invalid cache configuration")
+		} else if collector, collectorErr := predictions.NewCollector(sptransClient, snapshots, valkeyClient, options); collectorErr != nil {
+			log.Print("[predictions] disabled: invalid collector or refresh configuration")
+		} else if worker, workerErr := predictions.NewDemandWorker(collector, lineRepo); workerErr != nil {
+			log.Print("[predictions] disabled: invalid worker configuration")
 		} else {
-			collector, collectorErr := predictions.NewCollector(sptransClient, snapshots, valkeyClient, predictions.Options{MaxConcurrent: 1})
-			if collectorErr != nil {
-				log.Print("[predictions] disabled: invalid collector configuration")
-			} else {
-				worker, workerErr := predictions.NewDemandWorker(collector, lineRepo)
-				if workerErr != nil {
-					log.Print("[predictions] disabled: invalid worker configuration")
-				} else {
-					handler.SetPredictionDemandRecorder(worker)
-					workerDone = make(chan struct{})
-					go func() { defer close(workerDone); worker.Run(ctx) }()
-					log.Print("[predictions] demand worker enabled")
-				}
-			}
+			handler.SetPredictionDemandRecorder(worker)
+			workerDone = make(chan struct{})
+			go func() { defer close(workerDone); worker.Run(ctx) }()
+			log.Printf("[predictions] demand worker enabled (refresh ahead=%s, refresh interval=%s)", options.RefreshAhead, options.RefreshInterval)
 		}
 	}
 	handler.RegisterRoutes(mux)
