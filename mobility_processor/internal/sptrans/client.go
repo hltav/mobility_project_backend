@@ -55,6 +55,10 @@ func (c *Client) ensureAuthenticated() error {
 
 // Serializes session renewal while allowing cancellation when waiting for it.
 func (c *Client) authenticateContext(ctx context.Context, force bool) error {
+	return c.authenticateAt(ctx, force, baseURL)
+}
+
+func (c *Client) authenticateAt(ctx context.Context, force bool, apiBase string) error {
 	if err := ctx.Err(); err != nil {
 		return apiFailure(ErrAuthentication, 0, err)
 	}
@@ -70,7 +74,7 @@ func (c *Client) authenticateContext(ctx context.Context, force bool) error {
 	if !force && !c.authedAt.IsZero() && time.Since(c.authedAt) <= sessionTTL {
 		return nil
 	}
-	endpoint := baseURL + "/Login/Autenticar?" + url.Values{"token": {c.token}}.Encode()
+	endpoint := apiBase + "/Login/Autenticar?" + url.Values{"token": {c.token}}.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(""))
 	if err != nil {
 		return apiFailure(ErrAuthentication, 0, nil)
