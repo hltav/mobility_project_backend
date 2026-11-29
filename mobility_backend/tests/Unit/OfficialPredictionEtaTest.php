@@ -8,6 +8,29 @@ use PHPUnit\Framework\TestCase;
 
 class OfficialPredictionEtaTest extends TestCase
 {
+    public function test_initial_snapshot_failures_keep_legacy_reason_and_report_safe_detail(): void
+    {
+        $cases=[
+            ['schema_version',2,'snapshot_schema_mismatch'],
+            ['source','other','snapshot_source_mismatch'],
+            ['sptrans_line_id',2507,'snapshot_cl_mismatch'],
+            ['sptrans_direction',2,'snapshot_direction_mismatch'],
+            ['status','empty','provider_returned_no_predictions'],
+            ['status','provider_error','provider_collection_failed'],
+            ['provider_error_code','transport_error','snapshot_contains_provider_error'],
+        ];
+        foreach ($cases as [$key,$value,$reason]) {
+            $snapshot=$this->snapshot(); $snapshot[$key]=$value;
+            $out=$this->eta($snapshot);
+            $this->assertSame('prediction_snapshot_or_identity_unavailable',$out['reason']);
+            $this->assertSame($reason,$out['diagnostic_reason']);
+            $this->assertNull($out['eta_minutes']);
+        }
+        $this->assertSame('snapshot_missing_or_unreadable',$this->eta(null)['diagnostic_reason']);
+        $snapshot=$this->snapshot(); $snapshot['sptrans_line_id']='2506';
+        $this->assertSame('snapshot_cl_mismatch',$this->eta($snapshot)['diagnostic_reason']);
+    }
+
     private function snapshot(): array
     {
         // Synthetic contract fixture, not a homologated SPTrans payload.

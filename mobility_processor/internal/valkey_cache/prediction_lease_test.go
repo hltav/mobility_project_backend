@@ -44,7 +44,7 @@ func TestPredictionLeaseAdapterIdentityTokenIntervalsAndErrors(t *testing.T) {
 			return nil
 		}
 		if calls == 2 {
-			if args[1] != finishPredictionLease || args[5] != "sptrans:prediction:v1:cl:2506:sl:1:failures" || args[6] != "synthetic-token-123456" || args[7] != 1 || args[8] != int64(20000) || args[9] != int64(300000) {
+			if args[1] != finishPredictionLease || args[5] != "sptrans:prediction:v1:cl:2506:sl:1:failures" || args[6] != "synthetic-token-123456" || args[7] != 1 || args[8] != int64(20000) || args[9] != int64(300000) || args[10] != int64(20000) {
 				t.Fatal(args)
 			}
 			cmd.(*redis.Cmd).SetVal(int64(0))
@@ -70,5 +70,37 @@ func TestPredictionLeaseAdapterIdentityTokenIntervalsAndErrors(t *testing.T) {
 	}
 	if calls != before {
 		t.Fatal("invalid identity reached Valkey")
+	}
+}
+
+func TestPredictionLeaseAdapterSeparatesSuccessIntervalFromBackoff(t *testing.T) {
+	rdb := redis.NewClient(&redis.Options{Addr: "unused-synthetic-address"})
+	defer rdb.Close()
+	var failures []int
+	rdb.AddHook(predictionLeaseHook{process: func(_ context.Context, cmd redis.Cmder) error {
+		args := cmd.Args()
+		if len(args) != 11 || args[1] != finishPredictionLease || args[8] != int64(20000) || args[9] != int64(300000) || args[10] != int64(14000) {
+			t.Fatal(args)
+		}
+		failures = append(failures, args[7].(int))
+		cmd.(*redis.Cmd).SetVal(int64(1))
+		return nil
+	}})
+	client := &Client{rdb: rdb}
+	ctx := context.Background()
+	for _, failed := range []bool{false, true} {
+		released, err := client.FinishPredictionLease(ctx, 2506, 1, "synthetic-token-123456", failed, 20*time.Second, 5*time.Minute, 14*time.Second)
+		if err != nil || !released {
+			t.Fatal(released, err)
+		}
+	}
+	if len(failures) != 2 || failures[0] != 0 || failures[1] != 1 {
+		t.Fatal(failures)
+	}
+	if _, err := client.FinishPredictionLease(ctx, 2506, 1, "synthetic-token-123456", false, 20*time.Second, 5*time.Minute, 0); !errors.Is(err, ErrPredictionSnapshot) {
+		t.Fatal(err)
+	}
+	if len(failures) != 2 {
+		t.Fatal("invalid interval reached Valkey")
 	}
 }

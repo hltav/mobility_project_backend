@@ -1,0 +1,17 @@
+services:
+  backend:
+    environment:
+      GTFS_STUDIO_ENABLED: "true"
+      GTFS_STUDIO_ADMIN_IDS: "${GTFS_STUDIO_ADMIN_IDS:?Configure a lista de IDs administrativos}"
+      PROCESSOR_ADMIN_TOKEN: "${PROCESSOR_ADMIN_TOKEN:?Configure o token interno}"
+  processor:
+    environment:
+      GTFS_STUDIO_ENABLED: "true"
+      GTFS_STUDIO_SOURCE_DIR: /gtfs-studio/source
+    volumes:
+      - type: bind
+        source: ${GTFS_STUDIO_SOURCE_DIR:-./mobility_processor/data/sptrans_gtfs_ope38_derived}
+        target: /gtfs-studio/source
+        read_only: true
+        bind:
+          create_host_path: false

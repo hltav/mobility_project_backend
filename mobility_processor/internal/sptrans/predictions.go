@@ -86,6 +86,10 @@ func (c *Client) GetLinePredictions(ctx context.Context, sptransLineID int) (*Li
 
 // responseBody is also used by session renewal; deadlines apply to both requests.
 func (c *Client) responseBody(ctx context.Context, req *http.Request, transportKind error) ([]byte, error) {
+	return c.responseBodyWithLimit(ctx, req, transportKind, 2<<20)
+}
+
+func (c *Client) responseBodyWithLimit(ctx context.Context, req *http.Request, transportKind error, maxBody int64) ([]byte, error) {
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		cause := ctx.Err()
@@ -102,7 +106,6 @@ func (c *Client) responseBody(ctx context.Context, req *http.Request, transportK
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, apiFailure(ErrHTTPStatus, resp.StatusCode, nil)
 	}
-	const maxBody = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if ctx.Err() != nil {
 		return nil, apiFailure(transportKind, resp.StatusCode, ctx.Err())
@@ -114,7 +117,7 @@ func (c *Client) responseBody(ctx context.Context, req *http.Request, transportK
 		}
 		return nil, apiFailure(ErrIncompleteResponse, resp.StatusCode, nil)
 	}
-	if len(body) > maxBody {
+	if int64(len(body)) > maxBody {
 		return nil, apiFailure(ErrResponseTooLarge, resp.StatusCode, nil)
 	}
 	return body, nil

@@ -15,10 +15,14 @@ func main() {
 	feed := flag.Int64("feed-version", 0, "explicit ready feed version")
 	confirm := flag.Bool("confirm-write", false, "save pending suggestions only")
 	dryRun := flag.Bool("dry-run", false, "read-only evidence report; never save suggestions")
+	textShadow := flag.Bool("text-shadow", false, "compare SPTrans and GTFS headsigns (requires --dry-run)")
 	lineID := flag.Int64("line-id", 0, "internal operational line ID (dry-run only; zero means all)")
 	flag.Parse()
 	if *feed <= 0 || *dryRun == *confirm || *lineID < 0 || (!*dryRun && *lineID != 0) {
 		log.Fatal("require --feed-version and exactly one of --dry-run / --confirm-write; --line-id is dry-run only")
+	}
+	if *textShadow && !*dryRun {
+		log.Fatal("--text-shadow requires --dry-run")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
@@ -28,6 +32,30 @@ func main() {
 	}
 	defer db.Close()
 	repo := matching.NewRepository(db, *feed)
+	if *textShadow {
+		lines, candidates, err := repo.TextShadowSnapshot(ctx, *lineID)
+		if err != nil {
+			log.Fatal("read-only text shadow snapshot failed; check the ready SPTrans feed, line ID and SELECT privileges")
+		}
+		report := make([]matching.TextShadowAssessment, 0, len(lines))
+		summary := make(map[string]int)
+		comparisonIDs := make([]int64, 0, len(lines))
+		for _, assessment := range matching.AssessTextShadow(lines, candidates) {
+			comparisonIDs = append(comparisonIDs, assessment.LineID)
+			if *lineID == 0 || assessment.LineID == *lineID {
+				report = append(report, assessment)
+				summary[assessment.Category]++
+			}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"mode": "text_shadow", "feed_scope": "explicit_ready_feed", "feed_version_id": *feed,
+			"line_id": *lineID, "comparison_line_ids": comparisonIDs, "summary_by_category": summary,
+			"assessments": report,
+		}); err != nil {
+			log.Fatal("encode text shadow report failed")
+		}
+		return
+	}
 	matcher := matching.NewMatcher(repo)
 	if *dryRun {
 		lines, candidates, err := repo.Snapshot(ctx, *lineID)

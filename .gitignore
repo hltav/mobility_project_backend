@@ -32,3 +32,30 @@ Homestead.json
 Homestead.yaml
 Thumbs.db
 /.codex_local/postgresql/
+
+# OPE-38: artefatos locais; não remover nem substituir ao atualizar código.
+/mobility_processor/data/sptrans_gtfs/
+/mobility_processor/data/sptrans_gtfs_ope38_derived/
+/mobility_processor/gtfsimport
+/mobility_processor/syncsptranslines
+/merged.yml
+# O ZIP já rastreado não é removido por esta regra; revisar separadamente.
+/mobility_processor/data/sptrans_gtfs.zip
+
+# Saídas brutas dos diagnósticos OPE-38; preservar resumos e entradas dos scripts.
+/docs/evidence/ope38-batch30-*/raw/
+/docs/evidence/ope38-batch30-*/[0-9]*.json
+/docs/evidence/ope38-batch30-*/[0-9]*.err
+/docs/evidence/ope38-batch30-2026-11-20/sha256.json
+
+# Persistência/dumps locais: volumes Docker nomeados ficam fora do repositório.
+/postgres_data/
+/valkey_data/
+/mobility_processor/data/*.dump
+/mobility_processor/data/*.backup
+/mobility_processor/data/*.rdb
+/mobility_processor/data/*.aof
+/mobility_processor/data/appendonlydir/
+
+# Local sensitive artifacts
+cookies.txt

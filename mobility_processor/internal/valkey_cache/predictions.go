@@ -82,6 +82,8 @@ func NewPredictionCache(client *Client, options PredictionCacheOptions) (*Predic
 	return &PredictionCache{store: client, options: options, now: time.Now}, nil
 }
 
+func (c *PredictionCache) FreshFor() time.Duration { return c.options.FreshFor }
+
 func KeyLinePredictions(cl, direction int) (string, error) {
 	if cl <= 0 || (direction != 1 && direction != 2) {
 		return "", ErrPredictionIdentity

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\DTOs\LinePresentation;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -38,6 +39,20 @@ class Line extends Model
         'headsign_primary_to_secondary', 'headsign_secondary_to_primary', 'headsign',
         'origin_stop_id', 'destination_stop_id',
     ];
+
+    public function attributesToArray(): array
+    {
+        $attributes = parent::attributesToArray();
+        if (! array_key_exists('name', $attributes)) {
+            return $attributes;
+        }
+
+        return array_replace(
+            $attributes,
+            LinePresentation::forModel($this),
+            array_intersect_key(LinePresentation::originCoordinates($this), $attributes),
+        );
+    }
 
     public function favorites(): HasMany
     {

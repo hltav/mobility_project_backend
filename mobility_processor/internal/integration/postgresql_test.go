@@ -163,6 +163,28 @@ func TestPublicRepositoriesAndHTTPContracts(t *testing.T) {
 	if e == nil || before != after {
 		t.Fatal("line stops batch was not atomic", e)
 	}
+	// Synthetic isolated fixture: recollection must not promote pending/rejected
+	// associations, and canonical updates earlier in the transaction must roll back.
+	for _, status := range []string{"pending", "rejected"} {
+		if _, e = db.Exec(`UPDATE public.line_stop_sources SET status=$1 WHERE line_id=$2 AND stop_id=$3`, status, id, internal); e != nil {
+			t.Fatal(e)
+		}
+		changed := sa
+		changed.NP = "Must roll back"
+		if _, _, e = sr.UpsertStopsForLine(ctx, a.CL, []sptrans.Stop{changed}); e == nil {
+			t.Fatal("recollection promoted an association requiring review", status)
+		}
+		var actualStatus, actualName string
+		if e = db.QueryRow(`SELECT ls.status,b.name FROM public.line_stop_sources ls JOIN public.bus_stops b ON b.id=ls.stop_id WHERE ls.line_id=$1 AND ls.stop_id=$2`, id, internal).Scan(&actualStatus, &actualName); e != nil {
+			t.Fatal(e)
+		}
+		if actualStatus != status || actualName != sa.NP {
+			t.Fatal("conflict did not preserve association/canonical stop", actualStatus, actualName)
+		}
+	}
+	if _, e = db.Exec(`UPDATE public.line_stop_sources SET status='confirmed' WHERE line_id=$1 AND stop_id=$2`, id, internal); e != nil {
+		t.Fatal(e)
+	}
 	if _, e = sr.UpsertLineStop(ctx, sptrans.LineStop{LineID: base + 999, StopCode: sa.CP}); e == nil {
 		t.Fatal("missing CL silently accepted")
 	}

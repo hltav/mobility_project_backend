@@ -86,10 +86,21 @@ func linkStop(ctx context.Context, tx *sql.Tx, link sptrans.LineStop) (int64, er
 	if err != nil {
 		return 0, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO public.line_stop_sources(line_id,stop_id,source,external_line_id,external_stop_id,status,created_at,updated_at)
+	association, err := tx.ExecContext(ctx, `INSERT INTO public.line_stop_sources(line_id,stop_id,source,external_line_id,external_stop_id,status,created_at,updated_at)
  VALUES($1,$2,'sptrans',$3,$4,'confirmed',now(),now())
- ON CONFLICT(line_id,stop_id,source,feed_version_id,external_line_id,external_stop_id) DO UPDATE SET status='confirmed',updated_at=now()`, lineID, stopID, strconv.Itoa(link.LineID), strconv.Itoa(link.StopCode))
-	return n, err
+ ON CONFLICT(line_id,stop_id,source,feed_version_id,external_line_id,external_stop_id)
+ DO UPDATE SET updated_at=now() WHERE public.line_stop_sources.status='confirmed'`, lineID, stopID, strconv.Itoa(link.LineID), strconv.Itoa(link.StopCode))
+	if err != nil {
+		return 0, err
+	}
+	affected, err := association.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if affected != 1 {
+		return 0, errors.New("existing SPTrans line/stop association requires manual review")
+	}
+	return n, nil
 }
 func (r *Repository) UpsertLineStop(ctx context.Context, link sptrans.LineStop) (int64, error) {
 	tx, err := r.db.BeginTx(ctx, nil)

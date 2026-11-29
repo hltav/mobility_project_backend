@@ -24,16 +24,28 @@ type snapshotStub struct {
 	readErr    error
 	saveErr    error
 	fresh      bool
+	snapshot   *cache.PredictionSnapshot
+	freshFor   time.Duration
 	superseded bool
 	reads      atomic.Int32
 	saves      atomic.Int32
 	save       func(int, int, time.Time, time.Time, *sptrans.LinePredictions, error)
 }
 
+func (s *snapshotStub) FreshFor() time.Duration {
+	if s.freshFor != 0 {
+		return s.freshFor
+	}
+	return 20 * time.Second
+}
+
 func (s *snapshotStub) Read(context.Context, int, int) (cache.PredictionCacheRead, error) {
 	s.reads.Add(1)
 	if s.readErr != nil {
 		return cache.PredictionCacheRead{State: "unavailable"}, s.readErr
+	}
+	if s.snapshot != nil {
+		return cache.PredictionCacheRead{State: "fresh", Snapshot: s.snapshot}, nil
 	}
 	if s.fresh {
 		return cache.PredictionCacheRead{State: "fresh", Snapshot: &cache.PredictionSnapshot{Status: "available"}}, nil
@@ -49,21 +61,26 @@ func (s *snapshotStub) Save(_ context.Context, cl, sl int, start, end time.Time,
 }
 
 type coordinatorStub struct {
-	mu           sync.Mutex
-	held         map[int]string
-	blocked      bool
-	failure      bool
-	lost         bool
-	acquireErr   error
-	finishErr    error
-	acquisitions int
-	finishes     int
+	mu              sync.Mutex
+	held            map[int]string
+	blocked         bool
+	failure         bool
+	lost            bool
+	acquireErr      error
+	finishErr       error
+	acquisitions    int
+	finishes        int
+	acquireInterval time.Duration
+	backoffBase     time.Duration
+	backoffCap      time.Duration
+	successInterval time.Duration
 }
 
 func (s *coordinatorStub) AcquirePredictionLease(ctx context.Context, cl, sl int, token string, lease, interval time.Duration) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.acquisitions++
+	s.acquireInterval = interval
 	if s.acquireErr != nil {
 		return false, s.acquireErr
 	}
@@ -76,10 +93,15 @@ func (s *coordinatorStub) AcquirePredictionLease(ctx context.Context, cl, sl int
 	s.held[cl] = token
 	return true, nil
 }
-func (s *coordinatorStub) FinishPredictionLease(ctx context.Context, cl, sl int, token string, failed bool, interval, maxBackoff time.Duration) (bool, error) {
+func (s *coordinatorStub) FinishPredictionLease(ctx context.Context, cl, sl int, token string, failed bool, interval, maxBackoff time.Duration, successOverride ...time.Duration) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.finishes++
+	s.backoffBase, s.backoffCap = interval, maxBackoff
+	s.successInterval = interval
+	if len(successOverride) != 0 {
+		s.successInterval = successOverride[0]
+	}
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
@@ -106,6 +128,115 @@ func collectorFixture(t *testing.T, provider Provider, snapshots *snapshotStub, 
 		t.Fatal(err)
 	}
 	return c
+}
+
+func TestCollectorRefreshOptions(t *testing.T) {
+	for _, tt := range []struct {
+		name, ahead, interval string
+		freshFor              time.Duration
+		valid                 bool
+	}{
+		{name: "default", valid: true},
+		{name: "explicit off", ahead: "0s", valid: true},
+		{name: "opt in", ahead: "5s", interval: "14s", valid: true},
+		{name: "invalid duration", ahead: "5", interval: "14s"},
+		{name: "negative lead", ahead: "-1s", interval: "14s"},
+		{name: "missing interval", ahead: "5s"},
+		{name: "missing lead", interval: "14s"},
+		{name: "before worker floor", ahead: "5s", interval: "4999ms"},
+		{name: "submillisecond interval", ahead: "5s", interval: "5s1us"},
+		{name: "interval outside freshness", ahead: "5s", interval: "20s"},
+		{name: "lead outside freshness", ahead: "20s", interval: "14s"},
+		{name: "incompatible custom cache", ahead: "5s", interval: "14s", freshFor: 12 * time.Second},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			options, err := ParseRefreshOptions(tt.ahead, tt.interval)
+			if err == nil {
+				_, err = NewCollector(providerFunc(nil), &snapshotStub{freshFor: tt.freshFor}, &coordinatorStub{}, options)
+			}
+			if (tt.valid && err != nil) || (!tt.valid && !errors.Is(err, ErrConfiguration)) {
+				t.Fatalf("valid = %v, err = %v", tt.valid, err)
+			}
+		})
+	}
+}
+
+func TestCollectorEarlyRefreshEligibility(t *testing.T) {
+	fetched := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	optIn := Options{RefreshAhead: 5 * time.Second, RefreshInterval: 14 * time.Second}
+	for _, tt := range []struct {
+		name, status, outcome string
+		options               Options
+		age                   time.Duration
+		blocked               bool
+	}{
+		{"default keeps fresh", "available", "cached", Options{}, 19 * time.Second, false},
+		{"before window", "available", "cached", optIn, 15*time.Second - time.Nanosecond, false},
+		{"at boundary but throttled", "available", "throttled", optIn, 15 * time.Second, true},
+		{"at boundary and allowed", "available", "collected", optIn, 15 * time.Second, false},
+		{"empty can renew", "empty", "collected", optIn, 16 * time.Second, false},
+		{"provider error stays cached", "provider_error", "cached", optIn, 19 * time.Second, false},
+		{"future fetched_at stays cached", "available", "cached", optIn, -time.Nanosecond, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshot := &cache.PredictionSnapshot{Status: tt.status, FetchedAt: fetched, ValidUntil: fetched.Add(20 * time.Second)}
+			snapshots := &snapshotStub{snapshot: snapshot}
+			coordinator := &coordinatorStub{blocked: tt.blocked}
+			calls := 0
+			c := collectorFixture(t, providerFunc(func(context.Context, int) (*sptrans.LinePredictions, error) {
+				calls++
+				if snapshots.saves.Load() != 0 || snapshot.ValidUntil != fetched.Add(20*time.Second) {
+					t.Fatal("previous snapshot changed before collection finished")
+				}
+				return syntheticPrediction(), nil
+			}), snapshots, coordinator, tt.options)
+			c.now = func() time.Time { return fetched.Add(tt.age) }
+			got, err := c.Collect(context.Background(), 2506, 1)
+			if err != nil || got.Outcome != tt.outcome {
+				t.Fatalf("outcome = %s, err = %v", got.Outcome, err)
+			}
+			if tt.outcome == "cached" && coordinator.acquisitions != 0 {
+				t.Fatal("fresh snapshot outside the renewal policy acquired a lease")
+			}
+			if tt.outcome == "throttled" && (coordinator.acquisitions != 1 || calls != 0) {
+				t.Fatal("lease guard was bypassed")
+			}
+			if tt.outcome == "collected" && (calls != 1 || snapshots.saves.Load() != 1 || !got.Saved ||
+				coordinator.acquireInterval != 20*time.Second || coordinator.successInterval != 14*time.Second) {
+				t.Fatal("early renewal did not preserve acquisition guard or use the configured success interval")
+			}
+		})
+	}
+}
+
+func TestCollectorRefreshCooldownRequiresPublishedSuccess(t *testing.T) {
+	optIn := Options{RefreshAhead: 5 * time.Second, RefreshInterval: 14 * time.Second}
+	for _, tt := range []struct {
+		name, outcome string
+		options       Options
+		superseded    bool
+		wantErr       error
+	}{
+		{name: "default success", outcome: "collected"},
+		{name: "superseded write", outcome: "superseded", options: optIn, superseded: true},
+		{name: "provider failure", outcome: "provider_error", options: optIn, wantErr: ErrProvider},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			snapshots, coordinator := &snapshotStub{superseded: tt.superseded}, &coordinatorStub{}
+			c := collectorFixture(t, providerFunc(func(context.Context, int) (*sptrans.LinePredictions, error) {
+				if tt.wantErr != nil {
+					return nil, errors.New("synthetic provider failure")
+				}
+				return syntheticPrediction(), nil
+			}), snapshots, coordinator, tt.options)
+			got, err := c.Collect(context.Background(), 2506, 1)
+			if !errors.Is(err, tt.wantErr) || got.Outcome != tt.outcome || coordinator.failure != (tt.wantErr != nil) ||
+				coordinator.successInterval != 20*time.Second || coordinator.backoffBase != 20*time.Second || coordinator.backoffCap != 5*time.Minute {
+				t.Fatalf("outcome = %s, err = %v, cooldown = %s, base = %s, cap = %s",
+					got.Outcome, err, coordinator.successInterval, coordinator.backoffBase, coordinator.backoffCap)
+			}
+		})
+	}
 }
 
 func TestCollectorExplicitOnlyValidatesBeforeAnyIO(t *testing.T) {

@@ -30,6 +30,10 @@ type Handler struct {
 // SetCatalogAdminToken must be called before serving; empty disables this action.
 func (h *Handler) SetCatalogAdminToken(token string) { h.adminToken = token }
 
+func (h *Handler) AuthorizeGTFSStudio(w http.ResponseWriter, r *http.Request) bool {
+	return h.authorizeAdmin(w, r)
+}
+
 // SetPredictionDemandRecorder is configured once before serving requests.
 func (h *Handler) SetPredictionDemandRecorder(recorder interface{ RecordDemand(int) bool }) {
 	h.predictionDemand = recorder

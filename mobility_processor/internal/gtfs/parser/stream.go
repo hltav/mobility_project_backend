@@ -2,17 +2,22 @@ package parser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 )
 
+var ErrChecksumMismatch = errors.New("source checksum differs from approved artifact")
+
 type PrepareOptions struct {
 	MaxRows, ChunkRows, MaxGroupRows int
 	MetadataRows                     int
 	TempDir                          string
 	CollectIssues                    bool
+	// ExpectedChecksum pins the input bytes before opening the CSV parser.
+	ExpectedChecksum string
 }
 type StreamStats struct {
 	Counts             map[string]int `json:"rows_by_file"`
@@ -105,20 +110,23 @@ func Prepare(ctx context.Context, dir string, opt PrepareOptions) (plan *Prepare
 	if opt.MaxGroupRows < 1 || opt.MaxGroupRows > 100000 {
 		return nil, fmt.Errorf("positive group limit required")
 	}
+	checksum, err := Checksum(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if opt.ExpectedChecksum != "" && checksum != opt.ExpectedChecksum {
+		return nil, ErrChecksumMismatch
+	}
 	root, e := os.MkdirTemp(opt.TempDir, "mobility-gtfs-prepare-")
 	if e != nil {
 		return nil, e
 	}
-	p := &PreparedFeed{Metadata: &Dataset{}, ShapeIDs: map[string]bool{}, paths: map[string]string{}, root: root, groupLimit: opt.MaxGroupRows, Stats: StreamStats{Counts: map[string]int{}, Expected: map[string]int{}, MaxGroupRows: map[string]int{}}}
+	p := &PreparedFeed{Checksum: checksum, Metadata: &Dataset{}, ShapeIDs: map[string]bool{}, paths: map[string]string{}, root: root, groupLimit: opt.MaxGroupRows, Stats: StreamStats{Counts: map[string]int{}, Expected: map[string]int{}, MaxGroupRows: map[string]int{}}}
 	defer func() {
 		if err != nil {
 			p.Close()
 		}
 	}()
-	p.Checksum, err = Checksum(ctx, dir)
-	if err != nil {
-		return nil, err
-	}
 	issue := func(file, id string, e error) error {
 		if e == nil {
 			return nil

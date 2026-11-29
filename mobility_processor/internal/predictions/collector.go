@@ -25,21 +25,41 @@ type Provider interface {
 	GetLinePredictions(context.Context, int) (*sptrans.LinePredictions, error)
 }
 type SnapshotCache interface {
+	FreshFor() time.Duration
 	Read(context.Context, int, int) (cache.PredictionCacheRead, error)
 	Save(context.Context, int, int, time.Time, time.Time, *sptrans.LinePredictions, error) (bool, error)
 }
 type Coordinator interface {
 	AcquirePredictionLease(context.Context, int, int, string, time.Duration, time.Duration) (bool, error)
-	FinishPredictionLease(context.Context, int, int, string, bool, time.Duration, time.Duration) (bool, error)
+	FinishPredictionLease(context.Context, int, int, string, bool, time.Duration, time.Duration, ...time.Duration) (bool, error)
 }
 type Options struct {
-	Timeout        time.Duration
-	CleanupTimeout time.Duration
-	LeaseTTL       time.Duration
-	MinInterval    time.Duration
-	MaxBackoff     time.Duration
-	MaxConcurrent  int
+	Timeout         time.Duration
+	CleanupTimeout  time.Duration
+	LeaseTTL        time.Duration
+	MinInterval     time.Duration
+	RefreshAhead    time.Duration
+	RefreshInterval time.Duration // Cooldown after successful attempts when early renewal is enabled.
+	MaxBackoff      time.Duration
+	MaxConcurrent   int
 }
+
+// ParseRefreshOptions reads the two opt-in durations without changing the collection defaults.
+func ParseRefreshOptions(aheadValue, intervalValue string) (Options, error) {
+	if aheadValue == "" {
+		aheadValue = "0s"
+	}
+	if intervalValue == "" {
+		intervalValue = "0s"
+	}
+	ahead, aheadErr := time.ParseDuration(aheadValue)
+	interval, intervalErr := time.ParseDuration(intervalValue)
+	if aheadErr != nil || intervalErr != nil {
+		return Options{}, ErrConfiguration
+	}
+	return Options{RefreshAhead: ahead, RefreshInterval: interval}, nil
+}
+
 type Result struct {
 	Outcome        string // cached, busy, throttled, collected, provider_error, superseded, unavailable, canceled
 	SnapshotStatus string
@@ -84,6 +104,14 @@ func NewCollector(provider Provider, snapshots SnapshotCache, coordinator Coordi
 		options.MaxBackoff < options.MinInterval || options.MaxConcurrent < 1 || options.LeaseTTL < options.Timeout+options.CleanupTimeout+time.Second {
 		return nil, ErrConfiguration
 	}
+	if options.RefreshAhead != 0 || options.RefreshInterval != 0 {
+		freshFor := snapshots.FreshFor()
+		if options.RefreshAhead < time.Millisecond || options.RefreshAhead >= freshFor ||
+			options.RefreshInterval < demandRetryInterval || options.RefreshInterval >= freshFor ||
+			options.RefreshInterval > options.MinInterval || options.RefreshInterval%time.Millisecond != 0 {
+			return nil, ErrConfiguration
+		}
+	}
 	return &Collector{provider: provider, cache: snapshots, coordinator: coordinator, options: options, slots: make(chan struct{}, options.MaxConcurrent), now: time.Now,
 		token: func() (string, error) {
 			var bytes [16]byte
@@ -122,11 +150,14 @@ func (c *Collector) Collect(parent context.Context, cl, direction int) (result R
 		if cached.Snapshot == nil {
 			return result, ErrCache
 		}
-		result.Outcome = "cached"
-		result.SnapshotStatus = cached.Snapshot.Status
-		return result, nil
-	}
-	if cached.State != "missing" && cached.State != "expired" {
+		now := c.now()
+		if c.options.RefreshAhead == 0 || cached.Snapshot.Status == "provider_error" ||
+			now.Before(cached.Snapshot.FetchedAt) || now.Before(cached.Snapshot.ValidUntil.Add(-c.options.RefreshAhead)) {
+			result.Outcome = "cached"
+			result.SnapshotStatus = cached.Snapshot.Status
+			return result, nil
+		}
+	} else if cached.State != "missing" && cached.State != "expired" {
 		return result, ErrCache
 	}
 	token, tokenErr := c.token()
@@ -146,7 +177,12 @@ func (c *Collector) Collect(parent context.Context, cl, direction int) (result R
 		// Bounded cleanup still releases only our lease after request cancellation.
 		cleanup, stop := context.WithTimeout(context.WithoutCancel(parent), c.options.CleanupTimeout)
 		defer stop()
-		released, releaseErr := c.coordinator.FinishPredictionLease(cleanup, cl, direction, token, failed, c.options.MinInterval, c.options.MaxBackoff)
+		successInterval := c.options.MinInterval
+		if !failed && result.Saved && c.options.RefreshInterval > 0 {
+			successInterval = c.options.RefreshInterval
+		}
+		released, releaseErr := c.coordinator.FinishPredictionLease(cleanup, cl, direction, token, failed,
+			c.options.MinInterval, c.options.MaxBackoff, successInterval)
 		if releaseErr != nil {
 			err = errors.Join(err, safeFailure(ErrCoordination, releaseErr))
 		} else if !released {

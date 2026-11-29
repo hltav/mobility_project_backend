@@ -19,6 +19,7 @@ func Run(args []string, out io.Writer) error {
 	dir := flags.String("data-dir", "", "explicit immutable local GTFS directory")
 	provider := flags.String("provider", "", "source provider namespace")
 	source := flags.String("source", "", "stable source name")
+	manifestPath := flags.String("derivation-manifest", "", "experimental normalizer manifest; resolves source from parent feed")
 	confirm := flags.Bool("confirm-write", false, "stage validated batches in PostgreSQL; never publish")
 	budget := flags.Int("max-rows", 10000, "total row budget; raise explicitly after preflight")
 	chunk := flags.Int("chunk-rows", 4096, "external sort chunk rows")
@@ -33,7 +34,7 @@ func Run(args []string, out io.Writer) error {
 	if e := flags.Parse(args); e != nil {
 		return e
 	}
-	if flags.NArg() != 0 || *dir == "" || *provider == "" || *source == "" {
+	if flags.NArg() != 0 || *dir == "" || (*manifestPath == "" && (*provider == "" || *source == "")) {
 		return fmt.Errorf("explicit --data-dir, --provider and --source required")
 	}
 	if *timeout <= 0 {
@@ -41,6 +42,14 @@ func Run(args []string, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	var manifest *gtfs.DerivationManifest
+	if *manifestPath != "" {
+		var err error
+		manifest, err = gtfs.LoadDerivations(*manifestPath)
+		if err != nil {
+			return err
+		}
+	}
 	if !*confirm {
 		p, e := parser.Prepare(ctx, *dir, parser.PrepareOptions{MaxRows: *budget, ChunkRows: *chunk, TempDir: *temp, CollectIssues: true})
 		if e != nil {
@@ -49,6 +58,11 @@ func Run(args []string, out io.Writer) error {
 		defer p.Close()
 		if *expected != "" && p.Checksum != *expected {
 			return fmt.Errorf("source checksum differs from approved artifact")
+		}
+		if manifest != nil {
+			if err := manifest.ValidateOutput(ctx, p); err != nil {
+				return err
+			}
 		}
 		if e = json.NewEncoder(out).Encode(map[string]any{"dry_run": true, "valid": len(p.Issues) == 0, "profile": gtfs.StreamProfileVersion, "plan": p}); e != nil {
 			return e
@@ -66,7 +80,7 @@ func Run(args []string, out io.Writer) error {
 	if e = database.CheckSchema(ctx, db); e != nil {
 		return e
 	}
-	result, e := gtfs.NewImporter(db).RunStream(ctx, *dir, gtfs.StreamOptions{Options: gtfs.Options{Provider: *provider, SourceName: *source, NormalizerVersion: *normalizer, MaxRows: *budget}, ChunkRows: *chunk, BatchRows: *batch, TempDir: *temp, Resume: *resume, Actor: *actor, RecoveryReason: *reason, ExpectedChecksum: *expected})
+	result, e := gtfs.NewImporter(db).RunStream(ctx, *dir, gtfs.StreamOptions{Derivations: manifest, Options: gtfs.Options{Provider: *provider, SourceName: *source, NormalizerVersion: *normalizer, MaxRows: *budget}, ChunkRows: *chunk, BatchRows: *batch, TempDir: *temp, Resume: *resume, Actor: *actor, RecoveryReason: *reason, ExpectedChecksum: *expected})
 	if e != nil {
 		return e
 	}

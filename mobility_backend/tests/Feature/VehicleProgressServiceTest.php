@@ -11,6 +11,45 @@ use Tests\TestCase;
 
 class VehicleProgressServiceTest extends TestCase
 {
+    public function test_anchored_estimate_updates_only_the_exact_next_stop_and_reuses_one_snapshot(): void
+    {
+        CarbonImmutable::setTestNow('2026-11-18T12:00:00Z');
+        config(['gtfs.eta_interpolation.before_first_enabled'=>true]);
+        try {
+            $cache=$this->createMock(ValkeyService::class);
+            $cache->method('getVehicleSnapshot')->willReturn([
+                ['prefix'=>'fixture-current','lat'=>-23.55,'lng'=>-46.63,'captured_at'=>'2026-11-18T12:00:00Z']]);
+            $cache->expects($this->once())->method('getPredictionSnapshot')->with(99,1)->willReturn([
+                'schema_version'=>1,'source'=>'sptrans','sptrans_line_id'=>99,'sptrans_direction'=>1,
+                'status'=>'available','fetched_at'=>'2026-11-18T12:00:00Z','valid_until'=>'2026-11-18T12:00:20Z',
+                'predictions'=>['hr'=>'09:00','ps'=>[['cp'=>700016623,'vs'=>[
+                    ['p'=>'fixture-current','t'=>'09:02','ta'=>'2026-11-18T12:00:00Z']]]]]]);
+            $codes=$this->createMock(\App\Repositories\OperationalStopRepository::class);
+            $codes->method('confirmedPatternCodes')->willReturn([10=>['stop_id'=>'000B','cp'=>700016623]]);
+            $this->instance(\App\Repositories\OperationalStopRepository::class,$codes);
+            $row=$this->row();
+            array_splice($row['stops'],1,0,[['id'=>13,'gtfs_stop_id'=>'000X','name'=>'Intermediate',
+                'pattern_sequence'=>5,'along_m'=>300,'lateral_distance_m'=>2,'ambiguous'=>false]]);
+            $repo=$this->createMock(VehicleProgressRepository::class);
+            $repo->method('project')->willReturn([$row]);
+            $line=new Line; $line->setRawAttributes(['id'=>7,'provider'=>'sptrans','sptrans_id'=>99,'sptrans_direction'=>1]);
+            $out=(new VehicleProgressService($cache,$repo))->forLine($line,[['feed_version_id'=>90,'pattern_id'=>901,
+                'gtfs_direction_id'=>0,'matching_status'=>'confirmed','publication_status'=>'active']]);
+            $v=$out['vehicles'][0];
+            $this->assertSame('estimated',$v['eta']['status']);
+            $this->assertSame(1,$v['eta_minutes']);
+            $this->assertSame('000X',$v['next_stop']['gtfs_stop_id']);
+            $this->assertSame($v['eta'],$v['upcoming_stops'][0]['eta']);
+            $this->assertSame($v['eta'],$v['next_stop']['eta']);
+            $this->assertSame('available',$v['upcoming_stops'][1]['eta_status']);
+            $this->assertSame('unavailable',$v['upcoming_stops'][2]['eta_status']);
+            $this->assertSame(50.0,$v['remaining_distance_m']);
+        } finally {
+            CarbonImmutable::setTestNow();
+            config(['gtfs.eta_interpolation.before_first_enabled'=>false]);
+        }
+    }
+
     public function test_missing_confirmed_stop_link_never_reads_prediction_cache(): void
     {
         CarbonImmutable::setTestNow('2026-11-18T12:00:00Z');
@@ -29,6 +68,8 @@ class VehicleProgressServiceTest extends TestCase
                 'matching_status'=>'confirmed','publication_status'=>'active']]);
             $this->assertSame('unavailable',$out['vehicles'][0]['eta']['status']);
             $this->assertNull($out['vehicles'][0]['eta_minutes']);
+            $this->assertSame('confirmed_pattern_stop_cp_link_missing',$out['vehicles'][0]['eta']['reason']);
+            $this->assertSame(['unavailable','unavailable'],array_column($out['vehicles'][0]['upcoming_stops'],'eta_status'));
             $this->assertSame(350.0,$out['vehicles'][0]['remaining_distance_m']);
         } finally { CarbonImmutable::setTestNow(); }
     }
@@ -66,6 +107,15 @@ class VehicleProgressServiceTest extends TestCase
                     $this->assertSame(0.25,$v['progress_fraction']);
                     $this->assertSame('not_observed',$v['passage_status']);
                     $this->assertSame($cacheFailure?null:2+$i,$v['eta_minutes']);
+                    $this->assertSame($cacheFailure?'unavailable':'available',$v['upcoming_stops'][0]['eta_status']);
+                    $this->assertSame($cacheFailure?null:2+$i,$v['upcoming_stops'][0]['eta_minutes']);
+                    $this->assertSame('unavailable',$v['upcoming_stops'][1]['eta_status']);
+                    $this->assertNull($v['upcoming_stops'][1]['eta_minutes']);
+                    if (!$cacheFailure) {
+                        $this->assertSame('confirmed_stop_cp_or_occurrence_missing',$v['upcoming_stops'][1]['eta']['reason']);
+                    } else {
+                        $this->assertSame('prediction_dependencies_unavailable',$v['upcoming_stops'][0]['eta']['reason']);
+                    }
                 }
             }
         } finally { CarbonImmutable::setTestNow(); }
