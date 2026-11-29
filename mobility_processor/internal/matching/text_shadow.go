@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"mobility_processor/internal/sptrans"
+
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -96,12 +98,7 @@ func assessText(l LineToMatch, candidates []Candidate) textAssessment {
 	}}
 	if l.Direction.Valid {
 		a.SL = &l.Direction.Int64
-		switch *a.SL {
-		case 1:
-			a.Expected, a.Opposite = a.TP, a.TS
-		case 2:
-			a.Expected, a.Opposite = a.TS, a.TP
-		}
+		a.Opposite, a.Expected, _ = sptrans.ExpectedTerminals(a.TP, a.TS, *a.SL)
 	}
 	expected, opposite := normalizeTextHeadSign(a.Expected), normalizeTextHeadSign(a.Opposite)
 	routes := map[int64]struct{}{}

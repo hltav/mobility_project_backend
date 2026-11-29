@@ -15,6 +15,7 @@ import (
 
 	"mobility_processor/internal/api"
 	"mobility_processor/internal/database"
+	"mobility_processor/internal/gtfsstudio"
 	"mobility_processor/internal/lines"
 	"mobility_processor/internal/predictions"
 	"mobility_processor/internal/sptrans"
@@ -91,6 +92,9 @@ func main() {
 		}
 	}
 	handler.RegisterRoutes(mux)
+	if os.Getenv("GTFS_STUDIO_ENABLED") == "true" {
+		gtfsstudio.New(ctx, db, os.Getenv("GTFS_STUDIO_SOURCE_DIR")).Register(mux, handler.AuthorizeGTFSStudio)
+	}
 
 	log.Printf("[mobility-processor] ouvindo em :%s", port)
 	server := &http.Server{Addr: ":" + port, Handler: mux, BaseContext: func(net.Listener) context.Context { return ctx }}

@@ -2,6 +2,8 @@
 
 return [
     // Preview also requires APP_ENV=local/testing and authenticated access.
+    'studio_enabled' => env('GTFS_STUDIO_ENABLED', false),
+    'studio_admin_ids' => env('GTFS_STUDIO_ADMIN_IDS', ''),
     'preview_enabled' => env('GTFS_PREVIEW_ENABLED', false),
     'vehicle_max_age_seconds' => 120,
     'vehicle_max_lateral_m' => 100,

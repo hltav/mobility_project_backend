@@ -24,16 +24,19 @@ type Line struct {
 }
 
 type NearbyLine struct {
-	ID          int     `json:"id"`
-	Code        string  `json:"code"`
-	Name        string  `json:"name"`
-	Origin      string  `json:"origin"`
-	Destination string  `json:"destination"`
-	Circular    bool    `json:"circular"`
-	SptransID   int     `json:"sptrans_id"`
-	OriginLat   float64 `json:"origin_lat"`
-	OriginLng   float64 `json:"origin_lng"`
-	DistanceKm  float64 `json:"distance_km"`
+	sptrans.LinePresentation
+	ID                int      `json:"id"`
+	Code              string   `json:"code"`
+	Circular          bool     `json:"circular"`
+	SptransID         int      `json:"sptrans_id"`
+	TP                *string  `json:"tp"`
+	TS                *string  `json:"ts"`
+	OriginLat         *float64 `json:"origin_lat"`
+	OriginLng         *float64 `json:"origin_lng"`
+	LegacyTPLat       float64  `json:"legacy_tp_lat"`
+	LegacyTPLng       float64  `json:"legacy_tp_lng"`
+	DistanceKm        float64  `json:"distance_km"`
+	DistanceReference string   `json:"distance_reference"`
 }
 
 type Repository struct{ db *sql.DB }
@@ -99,7 +102,9 @@ func (r *Repository) Nearby(ctx context.Context, lat, lng, radiusKm float64) ([]
 	if !database.ValidCoordinates(lat, lng) || !database.ValidRadius(radiusKm) {
 		return nil, errors.New("invalid spatial query")
 	}
-	rows, err := r.db.QueryContext(ctx, `SELECT `+projection+`,ST_Distance(ST_SetSRID(ST_MakePoint(origin_lng::float8,origin_lat::float8),4326)::geography,ST_SetSRID(ST_MakePoint($2,$1),4326)::geography)/1000
+	rows, err := r.db.QueryContext(ctx, `SELECT id,display_code,display_name,
+ headsign_primary_to_secondary,headsign_secondary_to_primary,coalesce(is_circular,false),
+ sptrans_line_id,origin_lat,origin_lng,ST_Distance(ST_SetSRID(ST_MakePoint(origin_lng::float8,origin_lat::float8),4326)::geography,ST_SetSRID(ST_MakePoint($2,$1),4326)::geography)/1000,sptrans_direction
  FROM public.lines WHERE sptrans_line_id IS NOT NULL AND origin_lat IS NOT NULL AND origin_lng IS NOT NULL
  AND ST_DWithin(ST_SetSRID(ST_MakePoint(origin_lng::float8,origin_lat::float8),4326)::geography,ST_SetSRID(ST_MakePoint($2,$1),4326)::geography,$3)
  ORDER BY 10,id`, lat, lng, radiusKm*1000)
@@ -110,14 +115,36 @@ func (r *Repository) Nearby(ctx context.Context, lat, lng, radiusKm float64) ([]
 	out := []NearbyLine{}
 	for rows.Next() {
 		var l NearbyLine
-		if err := rows.Scan(&l.ID, &l.Code, &l.Name, &l.Origin, &l.Destination, &l.Circular, &l.SptransID, &l.OriginLat, &l.OriginLng, &l.DistanceKm); err != nil {
+		var name string
+		var sl sql.NullInt64
+		if err := rows.Scan(&l.ID, &l.Code, &name, &l.TP, &l.TS, &l.Circular, &l.SptransID,
+			&l.LegacyTPLat, &l.LegacyTPLng, &l.DistanceKm, &sl); err != nil {
 			return nil, err
 		}
+		l.present(name, sl.Int64)
 		l.DistanceKm = math.Round(l.DistanceKm*1000) / 1000
 		out = append(out, l)
 	}
 	return out, rows.Err()
 }
+func (l *NearbyLine) present(name string, sl int64) {
+	var tp, ts string
+	if l.TP != nil {
+		tp = *l.TP
+	}
+	if l.TS != nil {
+		ts = *l.TS
+	}
+	l.LinePresentation = sptrans.PresentLine(tp, ts, sl, name)
+	l.DistanceReference = "legacy_tp"
+	l.OriginLat, l.OriginLng = nil, nil
+	// The proximity query still uses the stored TP point. Only SL 2 can expose it as origin.
+	if sl == 2 && l.ExpectedOrigin != nil {
+		lat, lng := l.LegacyTPLat, l.LegacyTPLng
+		l.OriginLat, l.OriginLng = &lat, &lng
+	}
+}
+
 func (r *Repository) ResolveSptransID(ctx context.Context, code string, direction int) (int, error) {
 	if direction < 0 || direction > 2 {
 		return 0, errors.New("SPTrans direction must be 1 or 2; 0 means unspecified")
@@ -170,6 +197,8 @@ func (r *Repository) ResolvePredictionDirection(ctx context.Context, cl int) (in
 	}
 	return int(direction.Int64), nil
 }
+
+// FromSPTrans describes the raw catalog record used by the upsert and legacy geocoding.
 func FromSPTrans(raw sptrans.RawLine) Line {
 	return Line{Code: fmt.Sprintf("%s-%d", strings.TrimSpace(raw.LT), raw.TL), Name: strings.TrimSpace(raw.TP + " - " + raw.TS), Origin: raw.TP, Destination: raw.TS, Circular: raw.LC, SptransID: raw.CL}
 }

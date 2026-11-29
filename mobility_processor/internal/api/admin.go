@@ -534,15 +534,7 @@ func (h *Handler) AdminSyncValkey(w http.ResponseWriter, r *http.Request) {
 			}
 
 			// Grava linha no Valkey com coords
-			payload := cache.CachedLine{
-				Code:        fullCode,
-				Name:        strings.TrimSpace(line.TP + " - " + line.TS),
-				Origin:      strings.TrimSpace(line.TP),
-				Destination: strings.TrimSpace(line.TS),
-				Circular:    line.LC,
-				SptransID:   line.CL,
-				UpdatedAt:   time.Now().Format(time.RFC3339),
-			}
+			payload := cache.NewCachedLine(line, time.Now())
 			_ = h.cache.SetJSON(ctx, cache.KeyLineByID(line.CL), payload, cache.TTLLines)
 			_ = h.cache.SetJSON(ctx, cache.KeyLineByCode(fullCode, line.SL), line.CL, cache.TTLLines)
 

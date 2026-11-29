@@ -3,16 +3,21 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
 	"mobility_processor/internal/sptrans"
 	cache "mobility_processor/internal/valkey_cache"
 )
+
+type syncedLine struct {
+	sptrans.RawLine
+	sptrans.LinePresentation
+	Code      string `json:"code"`
+	SptransID int    `json:"sptrans_id"`
+}
 
 func (h *Handler) Sync(w http.ResponseWriter, r *http.Request) {
 	var body struct {
@@ -31,7 +36,7 @@ func (h *Handler) Sync(w http.ResponseWriter, r *http.Request) {
 
 	var (
 		mu    sync.Mutex
-		lines []sptrans.RawLine
+		lines = []syncedLine{}
 	)
 
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
@@ -44,23 +49,19 @@ func (h *Handler) Sync(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		go func(l sptrans.RawLine) {
-			bgCtx := context.Background()
-			payload := cache.CachedLine{
-				Code:        fmt.Sprintf("%s-%d", strings.TrimSpace(l.LT), l.TL),
-				Name:        strings.TrimSpace(l.TP + " - " + l.TS),
-				Origin:      strings.TrimSpace(l.TP),
-				Destination: strings.TrimSpace(l.TS),
-				Circular:    l.LC,
-				SptransID:   l.CL,
-				UpdatedAt:   time.Now().Format(time.RFC3339),
-			}
-			_ = h.cache.SetJSON(bgCtx, cache.KeyLineByID(l.CL), payload, cache.TTLLines)
-			_ = h.cache.SetJSON(bgCtx, cache.KeyLineByCode(fmt.Sprintf("%s-%d", strings.TrimSpace(l.LT), l.TL), l.SL), l.CL, cache.TTLLines)
-		}(line)
+		payload := cache.NewCachedLine(line, time.Now())
+		if h.cache != nil {
+			go func() {
+				bgCtx := context.Background()
+				_ = h.cache.SetJSON(bgCtx, cache.KeyLineByID(line.CL), payload, cache.TTLLines)
+				_ = h.cache.SetJSON(bgCtx, cache.KeyLineByCode(payload.Code, line.SL), line.CL, cache.TTLLines)
+			}()
+		}
 
 		mu.Lock()
-		lines = append(lines, line)
+		lines = append(lines, syncedLine{
+			RawLine: line, LinePresentation: payload.LinePresentation, Code: payload.Code, SptransID: payload.SptransID,
+		})
 		mu.Unlock()
 
 		return nil

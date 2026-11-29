@@ -29,6 +29,8 @@ done
 [ "${PROCESSOR_POSTGRES_TESTS:-}" = 1 ] || fail 'Go test opt-in missing'
 [ "${1:-}" = go ] && [ "${2:-}" = test ] || fail 'only go test is permitted'
 [ "${GOFLAGS:-}" = -mod=readonly ] || fail 'unexpected Go flags'
-[ -z "${GOTOOLCHAIN:-}" ] && [ -z "${GOWORK:-}" ] || fail 'Go environment override forbidden'
+# The official Go image sets local. Pin it even when the variable was omitted.
+[ "${GOTOOLCHAIN:-local}" = local ] && [ -z "${GOWORK:-}" ] || fail 'Go environment override forbidden'
+export GOTOOLCHAIN=local
 go run ./cmd/checktestcluster
 exec "$@"

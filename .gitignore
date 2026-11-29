@@ -56,3 +56,6 @@ Thumbs.db
 /mobility_processor/data/*.rdb
 /mobility_processor/data/*.aof
 /mobility_processor/data/appendonlydir/
+
+# Local sensitive artifacts
+cookies.txt

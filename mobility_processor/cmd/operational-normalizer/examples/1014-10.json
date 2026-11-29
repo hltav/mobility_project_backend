@@ -1,0 +1,16 @@
+{
+  "experimental": true,
+  "source_feed_version_id": 1,
+  "source_checksum_sha256": "81577b8dec01b83305f63e1d25a8b844b53397124855da280983f649f3d64a03",
+  "rules": [{
+    "parent_pattern_id": 3,
+    "source_route_id": "1014-10",
+    "source_trip_id": "1014-10-0",
+    "source_shape_id": "84061",
+    "evidence_reference": "OPE-39 visual review, stop 301711 at occurrence 41; vertex 580 experimental, GPS confirmation outstanding",
+    "segments": [
+      {"operational_line_id":13,"operational_cl":2609,"operational_sl":1,"source_start_sequence":1,"source_end_sequence":41,"geometry_start_anchor":1,"geometry_end_anchor":580},
+      {"operational_line_id":14,"operational_cl":35377,"operational_sl":2,"source_start_sequence":41,"source_end_sequence":80,"geometry_start_anchor":580,"geometry_end_anchor":1152}
+    ]
+  }]
+}

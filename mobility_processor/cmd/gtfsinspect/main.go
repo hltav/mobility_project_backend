@@ -15,6 +15,7 @@ import (
 func main() { os.Exit(run()) }
 func run() int {
 	dir := flag.String("data-dir", "", "local GTFS directory")
+	checksumOnly := flag.Bool("checksum-only", false, "print canonical importer checksum without parsing the GTFS")
 	maxRows := flag.Int("max-rows", 2000000, "validation row budget")
 	chunk := flag.Int("chunk-rows", 4096, "external sort memory bound")
 	temp := flag.String("temp-dir", "", "parent for private temporary files")
@@ -23,6 +24,20 @@ func run() int {
 	if *dir == "" {
 		fmt.Fprintln(os.Stderr, "--data-dir required")
 		return 1
+	}
+	if *checksumOnly {
+		info, err := os.Stat(*dir)
+		if err != nil || !info.IsDir() {
+			fmt.Fprintln(os.Stderr, "--data-dir must be a readable directory")
+			return 1
+		}
+		sum, err := parser.Checksum(context.Background(), *dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		fmt.Println(sum)
+		return 0
 	}
 	start := time.Now()
 	var before runtime.MemStats
