@@ -106,7 +106,7 @@ class DerivedJourneyPatternPreviewTest extends TestCase
 
         foreach ([[13, 2609, 1, 4512, '3.1', 41], [14, 35377, 2, 4513, '3.2', 40]] as [$line, $cl, $sl, $pattern, $code, $count]) {
             $this->expectLine($line, $cl, $sl);
-            $repo->shouldReceive('forLine')->once()->with($line)->andReturn([]);
+            $repo->shouldReceive('officialForLine')->once()->with($line)->andReturn([]);
             $repo->shouldReceive('derivedPreviewsForLine')->once()->with($line)->andReturn([[
                 'feed_version_id' => 2, 'pattern_id' => $pattern, 'official' => false,
                 'derived_pattern_code' => $code, 'parent_pattern_id' => 3,
@@ -131,7 +131,7 @@ class DerivedJourneyPatternPreviewTest extends TestCase
         $this->enablePublishedPreview();
         $this->expectLine(14, 35377, 2);
         $repo = $this->mock(JourneyPatternRepository::class);
-        $repo->shouldReceive('forLine')->once()->with(14)->andReturn([['pattern_id' => 89, 'official' => true]]);
+        $repo->shouldReceive('officialForLine')->once()->with(14)->andReturn([['pattern_id' => 89, 'official' => true]]);
         $repo->shouldNotReceive('derivedPreviewsForLine');
         $repo->shouldNotReceive('originalPreviewsForLine');
 
@@ -146,7 +146,7 @@ class DerivedJourneyPatternPreviewTest extends TestCase
         $this->mock(LineRepository::class);
         $this->expectLine(14, 35377, 2, 2);
         $repo = $this->mock(JourneyPatternRepository::class);
-        $repo->shouldReceive('forLine')->twice()->with(14)->andReturn([]);
+        $repo->shouldReceive('officialForLine')->twice()->with(14)->andReturn([]);
         $repo->shouldNotReceive('derivedPreviewsForLine');
         $repo->shouldNotReceive('originalPreviewsForLine');
 
@@ -164,7 +164,7 @@ class DerivedJourneyPatternPreviewTest extends TestCase
         $this->expectLine(14, 35377, 2, 4);
         $repo = $this->mock(JourneyPatternRepository::class);
         $original = ['pattern_id' => 3, 'feed_version_id' => 1, 'official' => false];
-        $repo->shouldReceive('forLine')->times(4)->with(14)->andReturn([]);
+        $repo->shouldReceive('officialForLine')->times(4)->with(14)->andReturn([]);
         $repo->shouldReceive('derivedPreviewsForLine')->times(4)->with(14)
             ->andReturn([['pattern_id' => 4513], ['pattern_id' => 9999]], [], [], []);
         $repo->shouldReceive('originalPreviewsForLine')->times(3)->with(14)

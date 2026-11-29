@@ -13,7 +13,7 @@ class AnchoredEtaEstimator
         try {
             if (($limits['enabled'] ?? true) !== true
                 || ($vehicle['match_status'] ?? null) !== 'matched'
-                || ($pattern['publication_status'] ?? null) !== 'active'
+                || ($pattern['operationally_eligible'] ?? false) !== true
                 || ($pattern['matching_status'] ?? null) !== 'confirmed') {
                 return $original;
             }

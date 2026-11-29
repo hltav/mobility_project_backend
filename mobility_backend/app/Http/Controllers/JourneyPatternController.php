@@ -29,7 +29,7 @@ class JourneyPatternController extends Controller
             return response()->json(['message' => 'Linha não encontrada.'], 404);
         }
 
-        $patterns = $this->patterns->forLine($id);
+        $patterns = $this->patterns->officialForLine($id);
         $reason = $patterns ? null : 'no_active_confirmed_pattern';
         $preview = [];
         $status = 200;
@@ -62,7 +62,7 @@ class JourneyPatternController extends Controller
             'status' => $patterns ? 'available' : 'unavailable',
             'reason' => $reason,
             'patterns' => $patterns,
-        ] + $preview], $status);
+        ] + $preview], $status)->header('Cache-Control', 'no-store');
     }
 
     public function preview(int $feedId, int $routeId): JsonResponse
@@ -100,7 +100,7 @@ class JourneyPatternController extends Controller
             'derived_pattern_code' => $pattern['derived_pattern_code'],
             'parent_pattern_id' => $pattern['parent_pattern_id'], 'is_derived' => true,
             'status' => 'available', 'reason' => null, 'patterns' => [$pattern],
-        ]]);
+        ]])->header('Cache-Control', 'no-store');
     }
 
     public function publishedPreview(int $feedId, int $routeId, Request $request): JsonResponse
@@ -147,7 +147,7 @@ class JourneyPatternController extends Controller
             'status' => $patterns ? 'available' : 'unavailable',
             'reason' => $ambiguous ? 'ambiguous_gtfs_derivation' : ($patterns ? null : 'active_gtfs_selection_not_found'),
             'patterns' => $patterns,
-        ]], $ambiguous ? 409 : 200);
+        ]], $ambiguous ? 409 : 200)->header('Cache-Control', 'no-store');
     }
 
     private function authorizePreview(): void
