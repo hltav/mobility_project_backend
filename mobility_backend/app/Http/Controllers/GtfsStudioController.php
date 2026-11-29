@@ -34,6 +34,24 @@ class GtfsStudioController extends Controller
         return $this->forward($request, 'POST', '/normalizations', $body);
     }
 
+    public function storeMapping(Request $request): JsonResponse
+    {
+        $this->authorizeStudio($request);
+        $body = $request->validate([
+            'operational_line_id' => ['required', 'integer:strict', 'min:1'],
+            'feed_version_id' => ['required', 'integer:strict', 'min:1'],
+            'route_id' => ['required', 'integer:strict', 'min:1'],
+            'pattern_id' => ['required', 'integer:strict', 'min:1'],
+            'gtfs_direction_id' => ['sometimes', 'nullable', 'integer:strict', 'in:0,1'],
+            'confirm' => ['required', 'boolean:strict'],
+            'reason' => ['required', 'string', 'max:500'],
+            'replace_mapping_id' => ['sometimes', 'nullable', 'integer:strict', 'min:1'],
+        ]);
+        $body['actor'] = (string) $request->user()->getAuthIdentifier();
+
+        return $this->forward($request, 'POST', '/line-route-mappings', $body);
+    }
+
     public function index(Request $request): JsonResponse
     {
         return $this->forward($request, 'GET', '/normalizations');

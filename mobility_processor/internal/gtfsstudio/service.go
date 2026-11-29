@@ -26,6 +26,7 @@ func New(ctx context.Context, db *sql.DB, sourceDir string) *Service {
 func (s *Service) Register(mux *http.ServeMux, authorize func(http.ResponseWriter, *http.Request) bool) {
 	routes := map[string]http.HandlerFunc{
 		"GET /admin/gtfs/routes/{code}":           s.catalog,
+		"POST /admin/gtfs/line-route-mappings":    s.storeMapping,
 		"POST /admin/gtfs/normalizations/preview": s.preview,
 		"POST /admin/gtfs/normalizations":         s.submit,
 		"GET /admin/gtfs/normalizations":          s.history,

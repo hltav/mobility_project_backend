@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+
+	"mobility_processor/internal/matching"
 )
 
 const methodPrefix = "ope39_text_geo_gps_review_v1:"
@@ -52,7 +54,7 @@ func revalidate(ctx context.Context, tx *sql.Tx, feed int64, entries []decision,
 	}
 	rows, err := tx.QueryContext(ctx, `
 WITH wanted AS (
- SELECT * FROM jsonb_to_recordset($2::jsonb) AS x(line_id bigint,cl bigint,sl smallint,code text,
+ SELECT $1::bigint AS feed_version_id, entries.* FROM jsonb_to_recordset($2::jsonb) AS entries(line_id bigint,cl bigint,sl smallint,code text,
    route_id bigint,pattern_id bigint,gtfs_direction_id smallint)
 ), active AS (
  SELECT v.id FROM ingest.feed_versions v
@@ -81,20 +83,7 @@ SELECT x.line_id, CASE
    WHERE m.status='confirmed'
      AND (m.valid_from IS NULL OR m.valid_from<=CURRENT_TIMESTAMP)
      AND (m.valid_until IS NULL OR m.valid_until>CURRENT_TIMESTAMP)
-     AND (
-       (m.feed_version_id=$1 AND m.pattern_id=x.pattern_id AND m.line_id<>x.line_id)
-       OR (m.line_id=x.line_id AND (
-         (m.feed_version_id=$1 AND (m.route_id<>x.route_id OR
-          (m.pattern_id IS NOT NULL AND m.pattern_id<>x.pattern_id) OR
-          (m.gtfs_direction_id IS NOT NULL AND m.gtfs_direction_id IS DISTINCT FROM x.gtfs_direction_id) OR
-          (m.pattern_id=x.pattern_id AND m.gtfs_direction_id IS DISTINCT FROM x.gtfs_direction_id)))
-         OR (m.feed_version_id<>$1 AND EXISTS (
-           SELECT 1 FROM gtfs.active_journey_patterns ap
-           WHERE ap.feed_version_id=m.feed_version_id AND ap.id=m.pattern_id AND ap.route_id=m.route_id
-             AND ap.gtfs_direction_id IS NOT DISTINCT FROM m.gtfs_direction_id
-         ))
-       ))
-     )
+     AND `+matching.ConfirmedMappingConflictSQL+`
  ) THEN 'live_mapping_conflict'
  WHEN EXISTS (
    SELECT 1 FROM public.line_route_mappings m WHERE m.feed_version_id=$1 AND m.line_id=x.line_id
