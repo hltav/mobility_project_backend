@@ -1,0 +1,16 @@
+.review-panel { margin: 0 0 12px; padding: 14px; }
+.review-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+.review-heading h3 { font-size: 14px; font-weight: 800; }
+.review-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-block: 12px; }
+.review-fields dt { color: var(--muted); font-size: 11px; }
+.review-fields dd { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.review-line-label { display: block; font-size: 12px; font-weight: 800; margin-bottom: 4px; }
+select { width: min(100%, 580px); min-height: 38px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); padding: 0 8px; }
+.review-toggle { display: flex; gap: 6px; margin-top: 10px; font-size: 13px; }
+.mapping-form, .mapping-result, .mapping-conflict { margin-top: 12px; }
+.mapping-form fieldset { min-width: 0; display: grid; justify-items: start; gap: 5px; }
+.mapping-form legend { margin-bottom: 6px; font-weight: 800; }
+.mapping-form textarea { width: min(100%, 580px); border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); padding: 6px 8px; }
+.mapping-conflict ul { padding-left: 16px; margin: 5px 0; }
+.mapping-conflict button, .mapping-form button[type="submit"], .mapping-result a { margin-top: 6px; }
+.mapping-error { color: var(--red); }

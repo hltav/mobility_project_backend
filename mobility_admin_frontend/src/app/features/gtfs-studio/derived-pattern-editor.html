@@ -1,0 +1,123 @@
+<section class="derived-editor" aria-labelledby="derived-editor-heading">
+  <div class="editor-heading">
+    <div>
+      <h3 id="derived-editor-heading">Criar patterns derivados</h3>
+      <p class="section-text">Escolha um limite e selecione a ocorrência no mapa ou na lista. Segmentos vizinhos compartilham a divisão.</p>
+    </div>
+    <div class="editor-actions">
+      <button class="button secondary" type="button" (click)="reset()">Redefinir</button>
+      <button class="button secondary" type="button" (click)="closed.emit()">Cancelar</button>
+    </div>
+  </div>
+  @if (available().length < min) {
+    <p class="section-text">O catálogo não retornou duas linhas operacionais elegíveis para este código.</p>
+  }
+  <div class="editor-segments">
+    @for (segment of drafts(); track segment.id; let index = $index) {
+      <fieldset class="editor-segment" [style.--segment-color]="colors[index]">
+        <legend>Segmento {{ index + 1 }}</legend>
+        <div class="editor-bounds">
+          <button type="button" class="button secondary" [attr.aria-pressed]="isTarget(segment.id, 'start')"
+            (click)="target.set({ id: segment.id, boundary: 'start' })">Início {{ sequence(segment.start) }}</button>
+          <button type="button" class="button secondary" [attr.aria-pressed]="isTarget(segment.id, 'end')"
+            (click)="target.set({ id: segment.id, boundary: 'end' })">Fim {{ sequence(segment.end) }}</button>
+          @if (drafts().length > min) {
+            <button type="button" class="editor-remove" (click)="remove(segment.id)"
+              [attr.aria-label]="'Remover segmento ' + (index + 1)">Remover</button>
+          }
+        </div>
+        <label [for]="'segment-line-' + segment.id">Linha operacional</label>
+        <select #line [id]="'segment-line-' + segment.id" (change)="assignLine(segment.id, line.value)">
+          <option value="" [selected]="segment.line === null">Selecione uma linha</option>
+          @for (candidate of available(); track candidate.id) {
+            <option [value]="candidate.id" [selected]="segment.line === candidate.id">
+              {{ candidate.oriented_description ?? '—' }} · ID {{ candidate.id }} · CL {{ candidate.cl }} · SL {{ candidate.sl }}
+              @if (candidate.semantic_status !== 'expected') { · {{ semanticStatus[candidate.semantic_status] }} }
+            </option>
+          }
+        </select>
+        @if (segment.line !== null) {
+          @if (linesById().get(segment.line); as line) {
+            <p class="semantic-note" [title]="line.semantic_provenance">{{ semanticStatus[line.semantic_status] }}</p>
+            @if (!line.oriented_description) {
+              <p class="semantic-note">Origem esperada SPTrans {{ line.expected_origin ?? '—' }} · Destino esperado SPTrans {{ line.expected_destination ?? '—' }}</p>
+            }
+          }
+        }
+      </fieldset>
+    }
+  </div>
+  @if (target(); as selection) {
+    <p class="section-text" role="status">Selecione a ocorrência de {{ selection.boundary === 'start' ? 'início' : 'fim' }} no mapa ou na lista.</p>
+  }
+
+  @if (result(); as previewResult) {
+    <div class="editor-preview" aria-live="polite">
+      @if (previewResult.status === 'requires_anchor_selection') {
+        <h4>Escolha as âncoras</h4>
+        <p class="section-text">O backend encontrou mais de uma posição possível no traçado. Escolha as âncoras e solicite outra prévia.</p>
+        <div class="editor-anchors">
+          @for (item of alternatives(); track item[0]) {
+            <div>
+              <label [for]="'shape-anchor-' + item[0]">Ocorrência {{ item[0] }}</label>
+              <select #anchor [id]="'shape-anchor-' + item[0]" [disabled]="loading()"
+                (change)="chooseAnchor(item[0], anchor.value)">
+                <option value="" [selected]="!choices().has(+item[0])">Selecione uma âncora</option>
+                @for (option of item[1]; track option.anchor) {
+                  <option [value]="option.anchor" [selected]="choices().get(+item[0]) === option.anchor"
+                    >Vértice {{ option.anchor }} · Pontuação {{ option.score_m.toFixed(1) }} m</option>
+                }
+              </select>
+            </div>
+          }
+        </div>
+      } @else {
+        <h4>Prévia validada pelo backend</h4>
+        <ul>
+          @for (item of previewResult.segments; track item.derived_pattern_code; let index = $index) {
+            <li [style.--segment-color]="colors[index]">
+              <strong>{{ item.derived_pattern_code }}</strong> · {{ item.line.oriented_description ?? '—' }}
+              · {{ (item.length_m / 1000).toFixed(2) }} km · {{ item.stops.length }} ocorrências
+              <small class="semantic-note" [title]="item.line.semantic_provenance">{{ semanticStatus[item.line.semantic_status] }}</small>
+              <small class="semantic-note">Origem esperada SPTrans {{ item.line.expected_origin ?? '—' }} · Destino esperado SPTrans {{ item.line.expected_destination ?? '—' }}</small>
+              <small class="semantic-note">Primeira parada GTFS {{ item.origin.name || item.origin.gtfs_stop_id }} · Última parada GTFS {{ item.destination.name || item.destination.gtfs_stop_id }}</small>
+            </li>
+          }
+        </ul>
+      }
+      @if (previewResult.alerts.length) {
+        <ul class="preview-alerts">
+          @for (alert of previewResult.alerts; track alert) {
+            <li>
+              @switch (alert) {
+                @case ('experimental_gps_confirmation_required') { Confirmação experimental por GPS necessária. }
+                @case ('all_sibling_timetables_checked_on_persistence') { As tabelas de horários são verificadas em uma etapa posterior. }
+                @default { {{ alert }} }
+              }
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  }
+  @if (error()) { <p class="editor-error" role="alert">{{ error() }}</p> }
+  <div class="editor-actions editor-footer">
+    <button class="button secondary" type="button" (click)="add()" [disabled]="drafts().length === max">Adicionar segmento</button>
+    <button class="button primary" type="button" (click)="preview()" [disabled]="loading()">
+      {{ loading() ? 'Gerando prévia…' : 'Gerar prévia' }}
+    </button>
+    <button class="button primary" type="button" (click)="confirming.set(true)" [disabled]="!canSave() || confirming()">
+      {{ jobs.submitting() ? 'Salvando…' : 'Salvar normalização' }}
+    </button>
+  </div>
+  @if (confirming()) {
+    <div class="editor-preview" role="group" aria-label="Confirmar persistência">
+      <h4>Salvar a normalização validada?</h4>
+      <p class="section-text">O backend vai iniciar um job de importação experimental a partir do feed original.</p>
+      <div class="editor-actions editor-footer">
+        <button class="button secondary" type="button" (click)="confirming.set(false)">Voltar à edição</button>
+        <button class="button primary" type="button" (click)="confirmSave()" [disabled]="!canSave()">Confirmar salvamento</button>
+      </div>
+    </div>
+  }
+</section>

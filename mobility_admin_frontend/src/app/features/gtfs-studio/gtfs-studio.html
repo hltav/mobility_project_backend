@@ -1,0 +1,283 @@
+<div class="page-heading studio-heading">
+  <div><h1>GTFS Studio</h1><p>Selecione uma linha e explore os patterns do feed original.</p></div>
+</div>
+
+<section class="panel studio-panel studio-search" aria-label="Catálogo de linhas de transporte">
+  <form (submit)="search($event)">
+    <div class="transport-line-field">
+      <label for="gtfs-line">Linha de transporte</label>
+      <select #line id="gtfs-line" [disabled]="!lineOptions().length" (change)="selectLine(line.value)">
+        <option value="" [selected]="!selectedLine()">Selecione uma linha</option>
+        @for (option of lineOptions(); track option.key) {
+          <option [value]="option.key" [selected]="option.key === selectedLineKey()">{{ option.label }}</option>
+        }
+      </select>
+    </div>
+    <div class="transport-filter-field">
+      <label for="gtfs-line-filter">Filtrar linhas (opcional)</label>
+      <input #filter id="gtfs-line-filter" type="search" autocomplete="off" spellcheck="false"
+        [disabled]="!lineCatalog()?.lines?.length" (input)="lineFilter.set(filter.value)">
+    </div>
+    <button class="button primary" type="submit" [disabled]="!selectedLine() || associationBusy() || state().kind === 'loading'">
+      <ot-icon name="search" /> Consultar GTFS
+    </button>
+  </form>
+  @if (lineCatalog(); as catalog) {
+    @if (catalog.lines.length) {
+      <p class="section-text">
+        {{ catalog.lines.length }} {{ catalog.lines.length === 1 ? 'linha pública' : 'linhas públicas' }}
+        {{ loadingLines() || lineCatalogError() ? 'na lista parcial' : 'no catálogo' }}
+        @if (loadingLines()) { · Carregando páginas ({{ catalog.page }}/{{ catalog.lastPage }}) }
+      </p>
+    } @else if (!loadingLines() && !lineCatalogError()) {
+      <p class="section-text" role="status">O catálogo de linhas está vazio.</p>
+    }
+    @if (lineFilter().trim() && !filteredLines().length && catalog.lines.length) {
+      <p class="section-text" role="status">Nenhuma linha corresponde ao filtro.</p>
+    }
+  } @else if (loadingLines()) {
+    <p class="section-text" role="status">Carregando catálogo de linhas…</p>
+  }
+  @if (lineCatalogError(); as message) {
+    <p class="section-text studio-error" role="alert">{{ message }}</p>
+    <button class="button secondary line-retry" type="button" (click)="loadLines()">Tentar novamente</button>
+  }
+</section>
+
+@if (jobs.submitting() || jobs.job() || jobs.error()) {
+  <section class="panel studio-panel job-panel" aria-label="Acompanhamento da normalização">
+    @if (jobs.submitting()) { <p role="status">Enviando normalização ao Laravel…</p> }
+    @if (jobs.job(); as job) {
+      <h2>Job #{{ job.id }} · {{ job.code }}</h2>
+      <p class="section-text" role="status">
+        @switch (job.state) {
+          @case ('running') { Em execução (running) }
+          @case ('succeeded') { Concluído (succeeded) }
+          @case ('failed') { Falhou (failed) }
+          @default { Aceito. Consultando o estado do job. }
+        }
+      </p>
+      @if (job.detail; as detail) {
+        @if (detail.feed_version_id; as feed) { <p class="section-text">Feed resultante {{ feed }}</p> }
+        @if (detail.error_code) { <p class="section-text studio-error">Erro do backend · {{ detail.error_code }}</p> }
+        @if (detail.patterns?.length) {
+          <ul class="bare-routes">
+            @for (item of detail.patterns; track item.feed_version_id + ':' + item.pattern_id) {
+              <li>Derivado {{ item.derived_pattern_code }} · Pattern {{ item.pattern_id }} · Linha {{ item.operational_line_id }} · {{ item.stop_count }} ocorrências</li>
+            }
+          </ul>
+        }
+      }
+      @if (jobs.error() && !jobs.tracking() && (jobs.unfinished() || !job.detail)) {
+        <button class="button secondary" type="button" (click)="jobs.resume()">Consultar job novamente</button>
+      }
+    }
+    @if (jobs.error()) { <p class="studio-error section-text" role="alert">{{ jobs.error() }}</p> }
+  </section>
+}
+
+@if (refreshError()) { <p class="panel studio-panel studio-error" role="alert">{{ refreshError() }}</p> }
+
+@let result = state();
+@switch (result.kind) {
+  @case ('loading') { <p class="panel studio-panel studio-feedback" role="status">Consultando a linha {{ result.code }}…</p> }
+  @case ('no-gtfs') { <p class="panel studio-panel studio-feedback" role="status">A linha {{ result.code }} está cadastrada, mas não tem GTFS disponível no Studio.</p> }
+  @case ('error') { <p class="panel studio-panel studio-feedback studio-error" role="alert">{{ result.message }}</p> }
+  @case ('success') {
+    <section class="panel studio-panel pattern-panel" aria-labelledby="catalog-title">
+      <div class="pattern-heading">
+        <div>
+          <h2 id="catalog-title">Linha {{ result.data.code }}</h2>
+          <p class="section-text">{{ choices().length }} patterns</p>
+        </div>
+        @if (choices().length) {
+          <div class="pattern-select">
+            <label for="gtfs-pattern">Pattern</label>
+            <select #candidate id="gtfs-pattern" [disabled]="associationBusy()" (change)="selectPattern(candidate.value)">
+              @for (item of choices(); track item.key) {
+                <option [value]="item.key" [selected]="item.key === selectedPattern()">
+                  @if (item.kind === 'original') {
+                    Original #{{ item.data.pattern_id }} · Feed {{ item.data.feed_version_id }}@if (item.data.gtfs_headsign) { · {{ item.data.gtfs_headsign }} }
+                  } @else {
+                    Derivado {{ item.data.derived_pattern_code }} · #{{ item.data.pattern_id }} · Feed {{ item.data.feed_version_id }} · Linha {{ item.data.line_id }}
+                  }
+                  · {{ associationLabel(item) }}
+                </option>
+              }
+            </select>
+          </div>
+        }
+      </div>
+
+      @if (pattern(); as selected) {
+        <dl class="pattern-metadata">
+          <div><dt>Feed version ID</dt><dd>{{ selected.feed_version_id }}</dd></div>
+          <div><dt>Route ID</dt><dd>{{ selected.route_id }} @if (derivedPattern()?.gtfs_route_id ?? route()?.gtfs_route_id; as routeId) { <small>· {{ routeId }}</small> }</dd></div>
+          <div><dt>Pattern ID</dt><dd>{{ selected.pattern_id }}</dd></div>
+          <div><dt>Shape ID</dt><dd>{{ selected.shape_id ?? '—' }}</dd></div>
+          <div><dt>GTFS Shape ID</dt><dd>{{ selected.gtfs_shape_id ?? '—' }}</dd></div>
+          <div><dt>Direção GTFS</dt><dd>{{ selected.gtfs_direction_id ?? '—' }}</dd></div>
+          @let announcedDestination = originalPattern()?.gtfs_headsign ?? derivedPattern()?.headsign;
+          @let firstStop = originalPattern()?.first_stop ?? derivedPattern()?.origin;
+          @let lastStop = originalPattern()?.last_stop ?? derivedPattern()?.destination;
+          @let line = operationalLine();
+          <div><dt>Destino anunciado GTFS</dt><dd>{{ announcedDestination || '—' }}</dd></div>
+          <div><dt>Primeira parada GTFS</dt><dd>{{ firstStop?.name || firstStop?.gtfs_stop_id || '—' }}</dd></div>
+          <div><dt>Última parada GTFS</dt><dd>{{ lastStop?.name || lastStop?.gtfs_stop_id || '—' }}</dd></div>
+          <div><dt>Origem esperada SPTrans</dt><dd>{{ line?.expected_origin ?? '—' }}</dd></div>
+          <div><dt>Destino esperado SPTrans</dt><dd>{{ line?.expected_destination ?? '—' }}</dd></div>
+          @if (line) {
+            <div>
+              <dt>Linha operacional {{ line.id }} · CL {{ line.cl ?? '—' }} · SL {{ line.sl ?? '—' }}</dt>
+              <dd>{{ line.oriented_description ?? '—' }}</dd>
+              <small class="semantic-note" [title]="line.semantic_provenance">{{ semanticStatus[line.semantic_status] }}</small>
+            </div>
+          }
+        </dl>
+        <div class="pattern-actions">
+          @if (!editing() && canEdit()) {
+            <button class="button secondary" type="button" (click)="editing.set(true)">Criar patterns derivados</button>
+          }
+          @if (!reviewing() && result.data.lines.length) {
+            <button class="button secondary" type="button" (click)="reviewing.set(true)">Associar pattern à linha</button>
+          }
+        </div>
+        @if (reviewing() && reviewPattern(); as target) {
+          <ot-pattern-review [pattern]="target" [lines]="result.data.lines" [mappings]="result.data.mappings"
+            (closed)="reviewing.set(false)" (saved)="refreshAfterAssociation(result.data.code)" />
+        }
+        <div class="studio-visualization">
+          <div class="studio-map">
+            @if (!selected.geometry) {
+              <p class="map-note">O pattern não possui geometria válida. O mapa mostra as ocorrências com coordenadas.</p>
+            }
+            <ot-gtfs-pattern-map [pattern]="selected" [selected]="selectedOccurrence()" [marks]="marks()" [traces]="traces()" [vehicles]="vehicles()"
+              [cartographicStyle]="mapStyle()" (styleChanged)="mapStyle.set($event)" (occurrenceSelected)="selectStop($event, true)" />
+          </div>
+          <div class="studio-stops">
+            <h3>Ocorrências de paradas <span>{{ selected.stops.length }}</span></h3>
+            <ol>
+              @for (stop of selected.stops; track $index) {
+                <li>
+                  <button #stopRow type="button" class="stop-row" [attr.aria-pressed]="selectedOccurrence() === $index"
+                    (click)="selectStop($index)" [style.--stop-segment]="marks().get($index)?.[0] ?? null"
+                    [style.--stop-segment-shared]="marks().get($index)?.[1] ?? null">
+                    <span class="stop-sequence">{{ stop.sequence }}</span>
+                    <span><strong>{{ stop.name || stop.gtfs_stop_id }}</strong>
+                      <small>{{ stop.gtfs_stop_id }}@if (stop.lat === null || stop.lng === null) { · Sem coordenadas }</small>
+                    </span>
+                  </button>
+                </li>
+              } @empty {
+                <li class="section-text">Nenhuma ocorrência retornada.</li>
+              }
+            </ol>
+          </div>
+        </div>
+        @if (originalPattern(); as original) {
+          @if (editing()) {
+            <ot-derived-pattern-editor [pattern]="original" [code]="result.data.code" [lines]="result.data.lines"
+              (closed)="editing.set(false)" />
+          }
+          <details class="studio-trips">
+            <summary>Viagens do pattern ({{ original.trips.length }})</summary>
+            @if (original.trips.length) {
+              <div class="table-wrap studio-table">
+                <table aria-label="Viagens do pattern">
+                  <thead><tr><th scope="col">Trip ID</th><th scope="col">GTFS Trip ID</th><th scope="col">Service ID</th></tr></thead>
+                  <tbody>@for (trip of original.trips; track trip.trip_id) {
+                    <tr><td>{{ trip.trip_id }}</td><td>{{ trip.gtfs_trip_id }}</td><td>{{ trip.service_id }}</td></tr>
+                  }</tbody>
+                </table>
+              </div>
+            }
+          </details>
+        }
+      } @else if (derivedStatus()) {
+        <p class="section-text" role="status">{{ derivedStatus() }}</p>
+      } @else {
+        <p class="section-text" role="status">
+          {{ hasGtfs() ? 'O catálogo não retornou patterns para esta linha.' : 'A linha está cadastrada, mas não tem GTFS disponível no Studio.' }}
+        </p>
+        @if (result.data.routes.length) {
+          <ul class="bare-routes">
+            @for (route of result.data.routes; track route.feed_version_id + ':' + route.id) {
+              <li>Feed {{ route.feed_version_id }} · Route ID {{ route.id }} · GTFS Route ID {{ route.gtfs_route_id }}</li>
+            }
+          </ul>
+        }
+      }
+    </section>
+
+    <section class="panel studio-panel" aria-labelledby="operational-lines">
+      <h2 id="operational-lines">Linhas operacionais</h2>
+      @if (availableLines().length) {
+        <div class="table-wrap studio-table">
+          <table aria-labelledby="operational-lines">
+            <thead><tr><th scope="col">Linha operacional</th><th scope="col">ID interno</th><th scope="col">CL SPTrans</th><th scope="col">SL SPTrans</th><th scope="col">Origem esperada SPTrans</th><th scope="col">Destino esperado SPTrans</th><th scope="col">Mapping no pattern</th><th scope="col">PWA</th></tr></thead>
+            <tbody>
+              @for (item of availableLines(); track item.line.id) {
+                <tr>
+                  <th scope="row">
+                    {{ item.line.oriented_description ?? '—' }}
+                    <small class="semantic-note" [title]="item.line.semantic_provenance">{{ item.line.code }} · {{ semanticStatus[item.line.semantic_status] }}</small>
+                  </th>
+                  <td>{{ item.line.id }}</td><td>{{ item.line.cl ?? '—' }}</td><td>{{ item.line.sl ?? '—' }}</td>
+                  <td>{{ item.line.expected_origin ?? '—' }}</td><td>{{ item.line.expected_destination ?? '—' }}</td>
+                  <td>@if (item.mapping; as mapping) { #{{ mapping.id }} · {{ mappingStatus(mapping) }} } @else { — }</td>
+                  <td>@if (item.pwaUrl; as href) {
+                    <a class="pwa-link" [href]="href" target="_blank" rel="noopener noreferrer">Abrir no PWA<span class="sr-only"> · linha {{ item.line.id }}</span></a>
+                  } @else { — }</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else { <p class="section-text">Nenhuma linha operacional retornada.</p> }
+    </section>
+
+    <section class="panel studio-panel" aria-labelledby="mapping-title">
+      <h2 id="mapping-title">Mappings existentes</h2>
+      @if (result.data.mappings.length) {
+        <div class="table-wrap studio-table">
+          <table aria-labelledby="mapping-title">
+            <thead><tr><th scope="col">Mapping ID</th><th scope="col">Linha</th><th scope="col">Feed</th><th scope="col">Route ID</th><th scope="col">Pattern ID</th><th scope="col">Status</th><th scope="col">Método</th></tr></thead>
+            <tbody>
+              @for (mapping of result.data.mappings; track mapping.id) {
+                <tr><th scope="row">{{ mapping.id }}</th><td>{{ mapping.line_id }}</td><td>{{ mapping.feed_version_id }}</td>
+                  <td>{{ mapping.route_id }}</td><td>{{ mapping.pattern_id ?? '—' }}</td><td>{{ mapping.status }}</td><td>{{ mapping.matching_method }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else { <p class="section-text">Nenhum mapping retornado.</p> }
+    </section>
+
+    <section class="panel studio-panel" aria-labelledby="derivation-title">
+      <h2 id="derivation-title">Patterns derivados</h2>
+      @if (derivations().length) {
+        <ng-container [ngTemplateOutlet]="derivedTable" [ngTemplateOutletContext]="{ items: derivations() }" />
+      } @else { <p class="section-text">Nenhuma derivação para a seleção atual.</p> }
+      @if (otherDerivations().length) {
+        <details class="studio-trips">
+          <summary>Derivações de outros patterns ({{ otherDerivations().length }})</summary>
+          <ng-container [ngTemplateOutlet]="derivedTable" [ngTemplateOutletContext]="{ items: otherDerivations() }" />
+        </details>
+      }
+    </section>
+
+    <ng-template #derivedTable let-items="items">
+      <div class="table-wrap studio-table">
+        <table aria-labelledby="derivation-title">
+          <thead><tr><th scope="col">Código derivado</th><th scope="col">Linha</th><th scope="col">Feed derivado</th><th scope="col">Pattern ID</th><th scope="col">Feed de origem</th><th scope="col">Pattern pai</th></tr></thead>
+          <tbody>
+            @for (item of items; track item.feed_version_id + ':' + item.pattern_id + ':' + item.line_id) {
+              <tr><th scope="row">{{ item.derived_pattern_code }}</th><td>{{ item.line_id }}</td><td>{{ item.feed_version_id }}</td>
+                <td>{{ item.pattern_id }}</td><td>{{ item.source_feed_version_id }}</td><td>{{ item.parent_pattern_id }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </ng-template>
+  }
+}
