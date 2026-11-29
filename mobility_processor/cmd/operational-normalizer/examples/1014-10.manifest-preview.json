@@ -1,0 +1,14 @@
+{
+  "artifact": "expected_manifest_excerpt_from_source_csv",
+  "experimental": true,
+  "source_feed_version_id": 1,
+  "parent_pattern_id": 3,
+  "source_trip_id": "1014-10-0",
+  "source_shape_id": "84061",
+  "transformation_method": "experimental_ordered_vertex_partition_v1",
+  "evidence_reference": "OPE-39 visual review, stop 301711 at occurrence 41; vertex 580 experimental, GPS confirmation outstanding",
+  "derived_patterns": [
+    {"derived_pattern_code":"3.1","segment_index":1,"operational_line_id":13,"operational_cl":2609,"operational_sl":1,"source_start_sequence":1,"source_end_sequence":41,"geometry_start_anchor":1,"geometry_end_anchor":580,"origin_stop_id":"6201704","destination_stop_id":"301711","length_m":15015.65,"frequency_offset_seconds":0},
+    {"derived_pattern_code":"3.2","segment_index":2,"operational_line_id":14,"operational_cl":35377,"operational_sl":2,"source_start_sequence":41,"source_end_sequence":80,"geometry_start_anchor":580,"geometry_end_anchor":1152,"origin_stop_id":"301711","destination_stop_id":"6201704","length_m":15046.98,"frequency_offset_seconds":3320}
+  ]
+}

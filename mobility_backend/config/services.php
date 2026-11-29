@@ -41,6 +41,7 @@ return [
     ],
 
     'processor' => [
+        'admin_token' => env('PROCESSOR_ADMIN_TOKEN'),
         'url' => env('PROCESSOR_URL', 'http://localhost:8080'),
     ],
 

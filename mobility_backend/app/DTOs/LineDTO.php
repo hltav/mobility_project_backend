@@ -16,6 +16,7 @@ class LineDTO
         public readonly int    $sptransId,
         public readonly ?float  $originLat = null,
         public readonly ?float  $originLng = null,
+        public readonly array $presentation = [],
     ) {}
 
     /**
@@ -23,16 +24,20 @@ class LineDTO
      */
     public static function fromModel(Line $line): self
     {
+        $presentation = LinePresentation::forModel($line);
+        $coordinates = LinePresentation::originCoordinates($line);
+
         return new self(
             id: $line->id,
             code: $line->code,
-            name: $line->name,
-            origin: $line->origin,
-            destination: $line->destination,
-            circular: $line->circular,
+            name: $presentation['name'] ?? (string) $line->name,
+            origin: $presentation['origin'] ?? (string) $line->origin,
+            destination: $presentation['destination'] ?? (string) $line->destination,
+            circular: (bool) $line->circular,
             sptransId: $line->sptrans_id,
-            originLat: $line->origin_lat,
-            originLng: $line->origin_lng,
+            originLat: $coordinates['origin_lat'],
+            originLng: $coordinates['origin_lng'],
+            presentation: $presentation,
         );
     }
 
@@ -48,14 +53,19 @@ class LineDTO
      */
     public static function fromSptrans(array $data): self
     {
+        $tp = $data['tp'] ?? null;
+        $ts = $data['ts'] ?? null;
+        $presentation = LinePresentation::forLabels($tp, $ts, (int) ($data['sl'] ?? 0), trim("$tp - $ts"));
+
         return new self(
             id: 0,
             code: $data['lt'] ?? '',
-            name: ($data['tp'] ?? '') . ' - ' . ($data['ts'] ?? ''),
-            origin: $data['tp'] ?? '',
-            destination: $data['ts'] ?? '',
+            name: $presentation['name'],
+            origin: $presentation['origin'],
+            destination: $presentation['destination'],
             circular: (bool) ($data['lc'] ?? false),
             sptransId: $data['cl'] ?? 0,
+            presentation: $presentation,
         );
     }
 
@@ -70,6 +80,6 @@ class LineDTO
             'sptrans_id'  => $this->sptransId,
             'origin_lat'  => $this->originLat,
             'origin_lng'  => $this->originLng,
-        ];
+        ] + $this->presentation;
     }
 }

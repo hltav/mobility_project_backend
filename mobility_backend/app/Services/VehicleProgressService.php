@@ -104,17 +104,25 @@ class VehicleProgressService
                         : OfficialPredictionEta::unavailable('confirmed_stop_cp_or_occurrence_missing');
                     $vehicles[$n]['upcoming_stops'][$i]['eta']=$forecast;
                     $vehicles[$n]['upcoming_stops'][$i]['eta_minutes']=$forecast['eta_minutes'];
+                    $vehicles[$n]['upcoming_stops'][$i]['eta_status']=$forecast['status'];
                 }
                 $first=$vehicles[$n]['upcoming_stops'][0]['eta'];
                 $vehicles[$n]['eta']=$first; $vehicles[$n]['eta_minutes']=$first['eta_minutes'];
                 $vehicles[$n]['next_stop']['eta']=$first;
                 $vehicles[$n]['next_stop']['eta_minutes']=$first['eta_minutes'];
+                $vehicles[$n]=(new AnchoredEtaEstimator)->estimate($vehicles[$n],$p,$snapshot,$now,
+                    (array) config('gtfs.eta_interpolation', []));
             }
         } catch (\Throwable $e) {
             // Reference/cache failures cannot change GPS, projection or distances.
             foreach ($eligible as $n=>$vehicle) {
                 $vehicles[$n]['eta']=OfficialPredictionEta::unavailable('prediction_dependencies_unavailable');
                 $vehicles[$n]['eta_minutes']=null;
+                foreach ($vehicle['upcoming_stops'] as $i=>$stop) {
+                    $vehicles[$n]['upcoming_stops'][$i]['eta']=OfficialPredictionEta::unavailable('prediction_dependencies_unavailable');
+                    $vehicles[$n]['upcoming_stops'][$i]['eta_minutes']=null;
+                    $vehicles[$n]['upcoming_stops'][$i]['eta_status']='unavailable';
+                }
             }
         }
         return $vehicles;
@@ -178,6 +186,10 @@ class VehicleProgressService
                     'stop_name' => $stop['name'] ?? null,
                     'distance_remaining_m' => max(0, $stopAlong - $vehicleAlong),
                     'progress_fraction' => $stop['progress_fraction'],
+                    'eta_minutes' => null,
+                    'eta_status' => 'unavailable',
+                    'eta' => OfficialPredictionEta::unavailable($preview
+                        ? 'preview_pattern_operational_link_unconfirmed' : 'confirmed_pattern_stop_cp_link_missing'),
                 ];
             }
         }

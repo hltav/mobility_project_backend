@@ -4,6 +4,9 @@ import (
 	"crypto/sha1"
 	"fmt"
 	"strings"
+	"time"
+
+	"mobility_processor/internal/sptrans"
 )
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -33,19 +36,26 @@ import (
 //	  "updated_at": "2026-06-03T14:30:00Z"
 //	}
 type CachedLine struct {
-	Code        string `json:"code"`
-	Name        string `json:"name"`
-	Origin      string `json:"origin"`
-	Destination string `json:"destination"`
-	Circular    bool   `json:"circular"`
-	SptransID   int    `json:"sptrans_id"`
-	UpdatedAt   string `json:"updated_at"`
+	sptrans.LinePresentation
+	Code      string `json:"code"`
+	Circular  bool   `json:"circular"`
+	SptransID int    `json:"sptrans_id"`
+	TP        string `json:"tp"`
+	TS        string `json:"ts"`
+	UpdatedAt string `json:"updated_at"`
 }
 
-// KeyLineByID gera chave de uma linha pelo sptrans_id.
-// Format: "lines:id:<sptrans_id>"
+func NewCachedLine(raw sptrans.RawLine, now time.Time) CachedLine {
+	return CachedLine{
+		LinePresentation: sptrans.PresentLine(raw.TP, raw.TS, int64(raw.SL), strings.TrimSpace(raw.TP+" - "+raw.TS)),
+		Code:             fmt.Sprintf("%s-%d", strings.TrimSpace(raw.LT), raw.TL), Circular: raw.LC, SptransID: raw.CL,
+		TP: raw.TP, TS: raw.TS, UpdatedAt: now.Format(time.RFC3339),
+	}
+}
+
+// KeyLineByID versions display metadata independently of CL and SL identity keys.
 func KeyLineByID(sptransID int) string {
-	return fmt.Sprintf("lines:id:%d", sptransID)
+	return fmt.Sprintf("lines:id:%d:v2", sptransID)
 }
 
 // KeyLineByCode gera chave de resolver uma linha pelo code+direction.
@@ -180,12 +190,12 @@ type CachedNearbyLine struct {
 }
 
 // KeyNearbyLines gera chave para cache de linhas próximas por coordenada+raio.
-// Format: "nearby:lines:<lat>:<lng>:<radius>"
-// Exemplo: nearby:lines:-23.5614:-46.6558:1.00
-// Armazena: array de CachedNearbyLine
+// Format: "nearby:lines:v2:<lat>:<lng>:<radius>"
+// Exemplo: nearby:lines:v2:-23.5614:-46.6558:1.00
+// Armazena: linhas da consulta espacial com metadados orientados.
 // TTL: 6 horas
 func KeyNearbyLines(lat, lng, radiusKm float64) string {
-	return fmt.Sprintf("nearby:lines:%.4f:%.4f:%.2f", lat, lng, radiusKm)
+	return fmt.Sprintf("nearby:lines:v2:%.4f:%.4f:%.2f", lat, lng, radiusKm)
 }
 
 // ────────────────────────────────── ÔNIBUS ────────────────────────────────

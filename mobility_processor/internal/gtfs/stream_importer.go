@@ -2,6 +2,7 @@ package gtfs
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
@@ -22,9 +23,30 @@ type StreamOptions struct {
 	Resume                bool
 	Actor, RecoveryReason string
 	ExpectedChecksum      string
+	Derivations           *DerivationManifest
 }
 
 func (im *Importer) RunStream(ctx context.Context, dir string, opt StreamOptions) (Result, error) {
+	if opt.Derivations != nil {
+		m := opt.Derivations
+		provider, source, err := m.source(ctx, im.repo.db)
+		if err != nil {
+			return Result{}, fmt.Errorf("resolve active source version: %w", err)
+		}
+		if (opt.Provider != "" && opt.Provider != provider) || (opt.SourceName != "" && opt.SourceName != source) {
+			return Result{}, fmt.Errorf("source does not match parent feed")
+		}
+		opt.Provider, opt.SourceName = provider, source
+		opt.NormalizerVersion = fmt.Sprintf("%s.derived.%x", StreamNormalizerVersion, sha256.Sum256(m.payload))
+		var allowed bool
+		err = im.repo.db.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,'ingest.derivation_manifests','INSERT') AND has_table_privilege(current_user,'gtfs.pattern_derivations','INSERT')`).Scan(&allowed)
+		if err != nil {
+			return Result{}, err
+		}
+		if !allowed {
+			return Result{}, fmt.Errorf("missing derivation migration or importer grants")
+		}
+	}
 	if opt.Provider == "" || opt.SourceName == "" || opt.BatchRows < 1 || opt.BatchRows > 2000 {
 		return Result{}, fmt.Errorf("provider/source and batch size 1..2000 required")
 	}
@@ -44,6 +66,11 @@ func (im *Importer) RunStream(ctx context.Context, dir string, opt StreamOptions
 	defer plan.Close()
 	if opt.ExpectedChecksum != "" && plan.Checksum != opt.ExpectedChecksum {
 		return Result{}, fmt.Errorf("source checksum differs from approved artifact")
+	}
+	if opt.Derivations != nil {
+		if err := opt.Derivations.ValidateOutput(ctx, plan); err != nil {
+			return Result{}, err
+		}
 	}
 	return im.runPrepared(ctx, dir, plan, opt)
 }
@@ -104,6 +131,15 @@ func (im *Importer) runPrepared(ctx context.Context, dir string, plan *parser.Pr
 		return result, e
 	}
 	if state == "ready" {
+		if opt.Derivations != nil {
+			var same bool
+			if err := conn.QueryRowContext(ctx, `SELECT manifest=$2::jsonb FROM ingest.derivation_manifests WHERE feed_version_id=$1`, result.FeedVersionID, string(opt.Derivations.payload)).Scan(&same); err != nil {
+				return result, err
+			}
+			if !same {
+				return result, fmt.Errorf("existing snapshot has different provenance")
+			}
+		}
 		result.Reused = true
 		return result, nil
 	}
@@ -290,6 +326,11 @@ func (im *Importer) writeStream(ctx context.Context, conn *sql.Conn, dir string,
 	_, e = tx.ExecContext(ctx, `SELECT ingest.assert_snapshot_counts($1,$2)`, result.FeedVersionID, raw(plan.Stats.Expected))
 	if e != nil {
 		return e
+	}
+	if opt.Derivations != nil {
+		if err := opt.Derivations.persist(ctx, tx, result.FeedVersionID); err != nil {
+			return err
+		}
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE ingest.import_runs SET state='succeeded',finished_at=clock_timestamp(),row_counts=$2,updated_at=clock_timestamp() WHERE id=$1`, result.RunID, raw(plan.Stats.Counts))
 	if e != nil {

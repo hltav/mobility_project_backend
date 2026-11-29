@@ -1,0 +1,6 @@
+DROP INDEX ingest.gtfs_studio_jobs_feed_fk_idx;
+DROP INDEX gtfs.pattern_derivations_parent_fk_idx;
+DROP INDEX gtfs.pattern_derivations_pattern_fk_idx;
+DROP INDEX gtfs.pattern_derivations_manifest_fk_idx;
+DROP INDEX gtfs.pattern_derivations_line_fk_idx;
+DROP INDEX ingest.derivation_manifests_source_feed_fk_idx;

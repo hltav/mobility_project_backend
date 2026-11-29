@@ -17,10 +17,11 @@ class OfficialPredictionEta
     public function forStop(?array $s, int $cl, int $direction, string $prefix, int $cp, CarbonImmutable $now): array
     {
         try {
-            if (!$s || ($s['schema_version']??null)!==1 || ($s['source']??null)!=='sptrans'
-                || ($s['sptrans_line_id']??null)!==$cl || ($s['sptrans_direction']??null)!==$direction
-                || ($s['status']??null)!=='available' || !empty($s['provider_error_code'])) {
-                return self::unavailable('prediction_snapshot_or_identity_unavailable');
+            $snapshotIssue=$this->snapshotIssue($s,$cl,$direction);
+            if ($snapshotIssue !== null) {
+                // Preserve the existing reason/contract; expose only a safe classification.
+                return self::unavailable('prediction_snapshot_or_identity_unavailable')
+                    + ['diagnostic_reason'=>$snapshotIssue];
             }
             $fetched=$this->stamp($s['fetched_at']??null);
             $until=$this->stamp($s['valid_until']??null);
@@ -57,6 +58,25 @@ class OfficialPredictionEta
                 'predicted_arrival_at'=>$predicted->toIso8601String(),'eta_seconds'=>$seconds,
                 'eta_minutes'=>(int) ceil($seconds/60),'observed_at'=>$capture->toIso8601String()];
         } catch (\Throwable $e) { return self::unavailable('prediction_invalid_or_time_unproved'); }
+    }
+
+    /** Same strict eligibility checks as before; never returns raw provider errors. */
+    public function snapshotIssue(?array $s, int $cl, int $direction): ?string
+    {
+        if (!$s) { return 'snapshot_missing_or_unreadable'; }
+        if (($s['schema_version']??null)!==1) { return 'snapshot_schema_mismatch'; }
+        if (($s['source']??null)!=='sptrans') { return 'snapshot_source_mismatch'; }
+        if (($s['sptrans_line_id']??null)!==$cl) { return 'snapshot_cl_mismatch'; }
+        if (($s['sptrans_direction']??null)!==$direction) { return 'snapshot_direction_mismatch'; }
+        if (($s['status']??null)!=='available') {
+            return match ($s['status']??null) {
+                'empty'=>'provider_returned_no_predictions',
+                'provider_error'=>'provider_collection_failed',
+                default=>'snapshot_status_invalid',
+            };
+        }
+        if (!empty($s['provider_error_code'])) { return 'snapshot_contains_provider_error'; }
+        return null;
     }
 
     private function stamp(mixed $value): CarbonImmutable

@@ -96,11 +96,11 @@ class ValkeyService
 
     /**
      * Retorna os dados de uma linha pelo sptrans_id.
-     * Lê lines:id:<sptrans_id>.
+     * Lê lines:id:<sptrans_id>:v2.
      */
     public function getLine(int $sptransId): ?array
     {
-        $key = "lines:id:{$sptransId}";
+        $key = "lines:id:{$sptransId}:v2";
 
         try {
             $raw = Redis::get($key);
