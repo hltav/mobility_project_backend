@@ -1,0 +1,69 @@
+.studio-heading { margin-bottom: 22px; }
+.studio-search form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.studio-search form > div, .pattern-select { min-width: 0; }
+label { display: block; color: var(--text); font-size: 12px; font-weight: 800; margin-bottom: 5px; }
+input, select {
+  min-height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 0 11px;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 13px;
+  width: 100%;
+}
+.transport-line-field { flex: 1 1 300px; max-width: 560px; }
+.transport-filter-field { flex: 0 1 210px; }
+.line-retry { margin-top: 8px; }
+.studio-feedback { font-size: 13px; color: var(--muted); }
+.studio-error { color: var(--red); }
+.pattern-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px; }
+.pattern-heading h2 { font-size: 20px; }
+.pattern-select { width: min(100%, 355px); }
+.pattern-metadata { display: grid; grid-template-columns: repeat(auto-fit, minmax(115px, 1fr)); gap: 10px; margin: 16px 0; }
+.pattern-metadata > div { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; min-width: 0; }
+.pattern-metadata dt { font-size: 11px; color: var(--muted); }
+.pattern-metadata dd { font-size: 13px; font-weight: 800; margin: 2px 0 0; overflow-wrap: anywhere; }
+.pattern-metadata small { font-size: 11px; color: var(--muted); }
+.studio-visualization { display: grid; grid-template-columns: minmax(0, 1fr) minmax(205px, 26%); min-height: 410px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.studio-map { position: relative; min-width: 0; min-height: 350px; }
+.map-note { position: absolute; z-index: 1; bottom: 10px; left: 10px; right: 10px; width: fit-content; border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 6px; padding: 5px 8px; font-size: 11px; }
+.studio-stops { display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); min-width: 0; }
+.studio-stops h3 { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; font-weight: 800; padding: 11px; border-bottom: 1px solid var(--line); }
+.studio-stops h3 span { color: var(--blue); padding: 2px 6px; background: var(--card-2); border-radius: 5px; }
+.studio-stops ol { max-height: 385px; overflow-y: auto; margin: 0; padding: 4px; list-style: none; }
+.studio-stops li.section-text { padding: 6px; }
+.stop-row { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; min-height: 39px; padding: 5px; border-radius: 7px; }
+.stop-row:focus-visible { outline-offset: -2px; }
+.stop-row:hover, .stop-row[aria-pressed="true"] { background: var(--card-2); }
+.stop-row[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--blue); }
+.stop-sequence { min-width: 28px; text-align: center; color: var(--blue); flex: none; font-size: 11px; font-weight: 800; }
+.stop-row strong, .stop-row small { display: block; overflow-wrap: anywhere; }
+.stop-row strong { font-size: 11px; line-height: 1.25; }
+.stop-row small { font-size: 10px; color: var(--muted); }
+.studio-trips { margin-top: 13px; }
+summary { width: fit-content; cursor: pointer; font-size: 13px; font-weight: 800; }
+.studio-table { border: 1px solid var(--line); border-radius: 9px; margin-top: 10px; max-height: 280px; }
+.studio-table table { min-width: 500px; }
+.studio-table thead { position: sticky; top: 0; }
+.studio-table thead th { border-top: 0; }
+.studio-table :is(td, th) { padding: 9px 12px; }
+.bare-routes { padding-top: 4px; color: var(--muted); font-size: 13px; }
+
+@media (max-width: 780px) {
+  .studio-visualization { grid-template-columns: 1fr; }
+  .studio-stops { border-left: 0; border-top: 1px solid var(--line); }
+  .studio-stops ol { max-height: 225px; }
+}
+
+.pattern-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 9px; }
+.pwa-link { color: var(--blue); white-space: nowrap; text-decoration: underline; }
+.stop-row .stop-sequence {
+  border-radius: 3px;
+  background: linear-gradient(to bottom, var(--stop-segment, transparent) 50%,
+    var(--stop-segment-shared, var(--stop-segment, transparent)) 50%) left / 3px 100% no-repeat;
+}
+
+.job-panel .button { margin-top: 9px; }
+
+.semantic-note { display: block; color: var(--muted); font-size: 11px; font-weight: 500; }
