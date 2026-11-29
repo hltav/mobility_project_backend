@@ -132,7 +132,7 @@ func (r *Repository) SaveMatches(ctx context.Context, matches []Match) error {
   SELECT $1,$2,$3,p.id,p.gtfs_direction_id,$5,$6,'pending',now(),now() FROM gtfs.journey_patterns p JOIN ingest.feed_versions v ON v.id=p.feed_version_id AND v.state='ready'
   WHERE p.feed_version_id=$1 AND p.route_id=$3 AND p.id=$4
   ON CONFLICT(feed_version_id,line_id,route_id,pattern_id,gtfs_direction_id) DO UPDATE SET confidence_score=EXCLUDED.confidence_score,matching_method=EXCLUDED.matching_method,updated_at=now()
-  WHERE public.line_route_mappings.status='pending'`, r.feed, m.LineID, m.RouteID, m.PatternID, m.Confidence, m.MatchingMethod)
+  WHERE public.line_route_mappings.status='pending' AND public.line_route_mappings.matching_method<>$7`, r.feed, m.LineID, m.RouteID, m.PatternID, m.Confidence, m.MatchingMethod, StudioAdministrativeMethod)
 		if err != nil {
 			return err
 		}
@@ -142,7 +142,7 @@ func (r *Repository) SaveMatches(ctx context.Context, matches []Match) error {
 		}
 		if n == 0 {
 			var exists bool
-			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM public.line_route_mappings WHERE feed_version_id=$1 AND line_id=$2 AND route_id=$3 AND pattern_id=$4 AND status IN ('confirmed','rejected'))`, r.feed, m.LineID, m.RouteID, m.PatternID).Scan(&exists)
+			err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM public.line_route_mappings WHERE feed_version_id=$1 AND line_id=$2 AND route_id=$3 AND pattern_id=$4 AND (status IN ('confirmed','rejected') OR matching_method=$5))`, r.feed, m.LineID, m.RouteID, m.PatternID, StudioAdministrativeMethod).Scan(&exists)
 			if err != nil {
 				return err
 			}

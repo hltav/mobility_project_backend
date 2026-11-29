@@ -58,4 +58,34 @@ class GtfsStudioTest extends TestCase
         Http::assertSent(fn (Request $req) => $req['actor'] === '42'
             && $req->hasHeader('Authorization', 'Bearer '.str_repeat('a', 32)));
     }
+
+    public function test_mapping_requires_sanctum_and_studio_admin_and_forwards_actor(): void
+    {
+        $url = '/api/v1/admin/gtfs/line-route-mappings';
+        $internal = 'http://processor.test/admin/gtfs/line-route-mappings';
+        Http::preventStrayRequests();
+        Http::fake([$internal => Http::sequence()
+            ->push(['data' => ['id' => 50, 'status' => 'confirmed', 'operationally_available' => true]], 201)
+            ->push(['error' => 'mapping_conflict', 'existing_mapping_ids' => [50]], 409)]);
+        $input = ['operational_line_id' => 18, 'feed_version_id' => 1, 'route_id' => 5, 'pattern_id' => 6,
+            'gtfs_direction_id' => 1, 'confirm' => true, 'reason' => 'Conferida', 'actor' => '999'];
+        $this->postJson($url, $input)->assertUnauthorized();
+        $user = new User;
+        $user->id = 42;
+        Sanctum::actingAs($user);
+        config(['gtfs.studio_enabled' => true, 'gtfs.studio_admin_ids' => '12']);
+        $this->postJson($url, $input)->assertForbidden();
+        config(['gtfs.studio_admin_ids' => '42', 'services.processor.url' => 'http://processor.test',
+            'services.processor.admin_token' => str_repeat('a', 32)]);
+        $this->postJson($url, array_replace($input, ['confirm' => 'true']))->assertUnprocessable();
+        Http::assertNothingSent();
+
+        $this->postJson($url, $input)->assertCreated()->assertJsonPath('data.id', 50);
+        $this->postJson($url, array_replace($input, ['pattern_id' => 7]))
+            ->assertConflict()->assertJsonPath('existing_mapping_ids.0', 50);
+        Http::assertSentCount(2);
+        Http::assertSent(fn (Request $req) => $req->url() === $internal && $req['actor'] === '42'
+            && $req['pattern_id'] === 6 && $req['confirm'] === true
+            && $req->hasHeader('Authorization', 'Bearer '.str_repeat('a', 32)));
+    }
 }
