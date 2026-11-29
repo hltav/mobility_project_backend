@@ -1,0 +1,122 @@
+<section class="panel review-panel" aria-labelledby="pattern-review-title">
+  <div class="review-heading">
+    <div>
+      <h3 id="pattern-review-title">Conferir associação do pattern</h3>
+    </div>
+    <button class="button secondary" type="button" [disabled]="saving()" (click)="closed.emit()">Fechar conferência</button>
+  </div>
+  @let currentPattern = pattern();
+  <dl class="review-fields">
+    <div><dt>Feed version ID</dt><dd>{{ currentPattern.feed_version_id }}</dd></div>
+    <div><dt>Route ID</dt><dd>{{ currentPattern.route_id }}</dd></div>
+    <div><dt>Pattern ID</dt><dd>{{ currentPattern.pattern_id }}</dd></div>
+    <div><dt>Shape ID</dt><dd>{{ currentPattern.shape_id ?? '—' }}</dd></div>
+    <div><dt>Destino anunciado GTFS</dt><dd>{{ currentPattern.headsign || '—' }}</dd></div>
+    <div><dt>Primeira parada GTFS</dt><dd>{{ currentPattern.firstStop?.name || currentPattern.firstStop?.gtfs_stop_id || '—' }}</dd></div>
+    <div><dt>Última parada GTFS</dt><dd>{{ currentPattern.lastStop?.name || currentPattern.lastStop?.gtfs_stop_id || '—' }}</dd></div>
+    <div><dt>Ocorrências</dt><dd>{{ currentPattern.stopCount }}</dd></div>
+  </dl>
+  <label class="review-line-label" for="mapping-line">Linha operacional</label>
+  <select #line id="mapping-line" [disabled]="saving()" (change)="setLine(line.value)">
+    <option value="">Selecione uma linha</option>
+    @for (item of lines(); track item.id) {
+      <option [value]="item.id">{{ item.oriented_description ?? '—' }} · ID {{ item.id }} · CL {{ item.cl ?? '—' }} · SL {{ item.sl ?? '—' }}</option>
+    }
+  </select>
+  @if (selectedLine(); as operational) {
+    <dl class="review-fields">
+      <div><dt>Origem esperada</dt><dd>{{ operational.expected_origin ?? '—' }}</dd></div>
+      <div><dt>Destino esperado</dt><dd>{{ operational.expected_destination ?? '—' }}</dd></div>
+      <div><dt>Mapping no pattern</dt><dd>{{ current() ? 'Existente' : 'Sem mapping vigente' }}
+        @if (current(); as mapping) { · #{{ mapping.id }} · {{ statusLabel(mapping) }} }
+      </dd></div>
+    </dl>
+    @for (mapping of conflicts(); track mapping.id) {
+      <p class="section-text">Mapping confirmado no mesmo feed para outra seleção · #{{ mapping.id }} · Rota {{ mapping.route_id }} · Pattern {{ mapping.pattern_id ?? '—' }}.</p>
+    }
+    @if (operational.cl !== null) {
+      <label class="review-toggle"><input #vehicles type="checkbox" [checked]="showVehicles()"
+        (change)="toggleVehicles(vehicles.checked)"> Mostrar veículos no mapa</label>
+      @if (showVehicles()) {
+        <p class="section-text" role="status">
+          @switch (gpsState()) {
+            @case ('loading') { Carregando posições GPS… }
+            @case ('ready') { {{ prefixes().length }} {{ prefixes().length === 1 ? 'veículo localizado' : 'veículos localizados' }}. }
+            @case ('empty') { Nenhuma posição retornada. A API não distingue ausência de veículos de falha na fonte. }
+            @case ('error') { Falha ao consultar as posições GPS. }
+          }
+        </p>
+        @if (gpsState() === 'ready') {
+          <p class="section-text">Prefixos · {{ prefixes().join(', ') }}</p>
+          <p class="section-text">Horário e idade da observação GPS indisponíveis neste contrato.</p>
+        }
+      }
+    } @else {
+      <p class="section-text">Consulta de veículos indisponível sem CL.</p>
+    }
+  }
+  @if (selectedLine()) {
+    <form class="mapping-form" (submit)="save($event)" novalidate>
+      <fieldset [disabled]="saving()">
+        <legend>Salvar associação</legend>
+        <label class="review-line-label" for="mapping-reason">Justificativa</label>
+        <textarea #justification id="mapping-reason" rows="2" required aria-describedby="mapping-reason-count"
+          [value]="reason()" [attr.aria-invalid]="reasonLength() > reasonLimit" (input)="reason.set(justification.value); checked.set(false)"></textarea>
+        <p class="section-text" id="mapping-reason-count">{{ reasonLength() }}/{{ reasonLimit }} caracteres</p>
+        <label class="review-toggle">
+          <input type="radio" name="mapping-mode" value="pending" [checked]="!confirm()" (change)="changeMode(false)">
+          Salvar como pendente
+        </label>
+        <label class="review-toggle">
+          <input type="radio" name="mapping-mode" value="confirmed" [checked]="confirm()" (change)="changeMode(true)">
+          Confirmar associação em feed ativo
+        </label>
+
+        @if (conflict()) {
+          <div class="mapping-conflict">
+            @if (conflictIds().length) {
+              <p class="section-text">Mappings retornados pelo backend</p>
+              <ul>
+                @for (id of conflictIds(); track id) {
+                  <li>#{{ id }} @if (knownMapping(id); as mapping) {
+                    · {{ statusLabel(mapping) }} · Feed {{ mapping.feed_version_id }} · Rota {{ mapping.route_id }} · Pattern {{ mapping.pattern_id ?? '—' }}
+                  }</li>
+                }
+              </ul>
+            }
+            @if (canReplace()) {
+              <label class="review-line-label" for="mapping-replace">Mapping a substituir</label>
+              <select #replacement id="mapping-replace" [value]="replaceId() ?? ''" (change)="selectReplacement(replacement.value)" [disabled]="!confirm()">
+                <option value="">Selecione o mapping</option>
+                @for (id of conflictIds(); track id) { <option [value]="id">Mapping #{{ id }}</option> }
+              </select>
+            } @else {
+              <p class="section-text">A substituição exige um único conflito elegível retornado pelo backend.</p>
+            }
+            <button class="button secondary" type="button" (click)="clearConflict()">Limpar tentativa de substituição</button>
+          </div>
+        }
+
+        <label class="review-toggle">
+          <input #ack id="mapping-ack" type="checkbox" [checked]="checked()" (change)="checked.set(ack.checked)">
+          @if (replaceId(); as id) {
+            Conferi a seleção e autorizo substituir o mapping #{{ id }}.
+          } @else {
+            Conferi o pattern e a linha operacional e autorizo salvar esta associação.
+          }
+        </label>
+        <button class="button primary" type="submit" [disabled]="!canSave()">{{ saving() ? 'Salvando associação…' : 'Salvar associação' }}</button>
+      </fieldset>
+    </form>
+  }
+  @if (saveError()) { <p class="section-text mapping-error" role="alert">{{ saveError() }}</p> }
+  @if (result(); as savedMapping) {
+    <div class="mapping-result" role="status">
+      <strong>{{ savedMapping.status === 'confirmed' ? 'Associação confirmada' : 'Associação pendente' }} · #{{ savedMapping.id }}</strong>
+      <p class="section-text">{{ savedMapping.operationally_available ? 'Disponível ao passageiro.' : 'Ainda indisponível ao PWA.' }}</p>
+      @if (resultPwa(); as href) {
+        <a class="button secondary" [href]="href" target="_blank" rel="noopener noreferrer">Abrir no PWA</a>
+      }
+    </div>
+  }
+</section>
