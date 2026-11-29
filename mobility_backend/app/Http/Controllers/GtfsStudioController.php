@@ -2,13 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\ProcessorService;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
 
 class GtfsStudioController extends Controller
 {
+    public function __construct(private readonly ProcessorService $processor) {}
+
     public function route(Request $request, string $code): JsonResponse
     {
         return $this->forward($request, 'GET', '/routes/'.rawurlencode($code));
@@ -52,6 +54,49 @@ class GtfsStudioController extends Controller
         return $this->forward($request, 'POST', '/line-route-mappings', $body);
     }
 
+    public function showOperationalMappingApproval(Request $request, string $id): JsonResponse
+    {
+        return $this->forward($request, 'GET', '/operational-mapping-approvals/'.$id);
+    }
+
+    public function approveOperationalMapping(Request $request): JsonResponse
+    {
+        $this->authorizeStudio($request);
+        $body = $request->validate([
+            ...$this->operationalDecisionRules(),
+            'operational_line_id' => ['required', 'integer:strict', 'min:1'],
+            'feed_version_id' => ['required', 'integer:strict', 'min:1'],
+            'route_id' => ['required', 'integer:strict', 'min:1'],
+            'pattern_id' => ['required', 'integer:strict', 'min:1'],
+            'gtfs_direction_id' => ['sometimes', 'nullable', 'integer:strict', 'in:0,1'],
+            'valid_until' => ['sometimes', 'nullable', 'string', 'date',
+                'regex:/\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})\z/'],
+        ]);
+        $body['actor'] = (string) $request->user()->getAuthIdentifier();
+
+        return $this->forward($request, 'POST', '/operational-mapping-approvals', $body);
+    }
+
+    public function revokeOperationalMapping(Request $request, string $id): JsonResponse
+    {
+        $this->authorizeStudio($request);
+        $body = $request->validate($this->operationalDecisionRules());
+        $body['actor'] = (string) $request->user()->getAuthIdentifier();
+
+        return $this->forward($request, 'POST', '/operational-mapping-approvals/'.$id.'/revoke', $body);
+    }
+
+    private function operationalDecisionRules(): array
+    {
+        return [
+            'expected_revision' => ['required', 'integer:strict', 'min:0', 'max:'.(PHP_INT_MAX - 1)],
+            'reason' => ['required', 'string', 'max:500'],
+            'evidence_reference' => ['required', 'string', 'max:2000'],
+            'actor' => ['missing'],
+            'actor_reference' => ['missing'],
+        ];
+    }
+
     public function index(Request $request): JsonResponse
     {
         return $this->forward($request, 'GET', '/normalizations');
@@ -92,11 +137,9 @@ class GtfsStudioController extends Controller
         $token = (string) config('services.processor.admin_token');
         abort_if(strlen($token) < 32, 503);
         try {
-            $response = Http::acceptJson()->withToken($token)->connectTimeout(3)->timeout(35)
-                ->send($method, rtrim(config('services.processor.url'), '/').'/admin/gtfs'.$path,
-                    $method === 'POST' ? ['json' => $body] : []);
+            $response = $this->processor->gtfsStudioRequest($method, $path, $token, $body);
         } catch (ConnectionException) {
-            return response()->json(['error' => 'gtfs_studio_unavailable'], 503);
+            return response()->json(['error' => 'gtfs_studio_unavailable'], 503)->header('Cache-Control', 'no-store');
         }
 
         return response()->json($response->json() ?? ['error' => 'gtfs_studio_unavailable'], $response->status())
