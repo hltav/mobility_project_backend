@@ -35,7 +35,7 @@ class AnchoredEtaEstimatorTest extends TestCase
             'eta'=>$stops[0]['eta'],'eta_minutes'=>$stops[0]['eta_minutes'],
             'next_stop'=>['gtfs_stop_id'=>$stops[0]['stop_id'],'pattern_sequence'=>$stops[0]['stop_sequence']]];
         $pattern = ['feed_version_id'=>10,'pattern_id'=>20,'gtfs_direction_id'=>0,
-            'publication_status'=>'active','matching_status'=>'confirmed'];
+            'publication_status'=>'inactive','operationally_eligible'=>true,'matching_status'=>'confirmed'];
         return [$vehicle,$pattern,$snapshot,$now];
     }
 

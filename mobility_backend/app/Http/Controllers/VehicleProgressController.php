@@ -19,7 +19,8 @@ class VehicleProgressController extends Controller
         $request->validate(['feed_version_id' => ['prohibited'], 'pattern_id' => ['prohibited'], 'direction' => ['prohibited']]);
         $line = $this->lines->findById($id);
         abort_unless($line, 404);
-        return response()->json(['data' => $this->progress->forLine($line, $this->patterns->forLine($id))]);
+        return response()->json(['data' => $this->progress->forLine($line, $this->patterns->forStopProgress($id))])
+            ->header('Cache-Control', 'no-store');
     }
 
     public function preview(int $feedId, int $patternId, int $id): JsonResponse

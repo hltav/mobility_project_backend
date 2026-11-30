@@ -52,6 +52,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('/v1/admin/gtfs')->group(function () {
         Route::get('/routes/{code}', [GtfsStudioController::class, 'route'])->where('code', '[A-Za-z0-9][A-Za-z0-9.-]{0,31}');
         Route::post('/line-route-mappings', [GtfsStudioController::class, 'storeMapping'])->middleware('throttle:20,1');
+        Route::get('/operational-mapping-approvals/{id}', [GtfsStudioController::class, 'showOperationalMappingApproval'])
+            ->whereNumber('id');
+        Route::post('/operational-mapping-approvals', [GtfsStudioController::class, 'approveOperationalMapping'])
+            ->middleware('throttle:20,1');
+        Route::post('/operational-mapping-approvals/{id}/revoke', [GtfsStudioController::class, 'revokeOperationalMapping'])
+            ->whereNumber('id')->middleware('throttle:20,1');
         Route::post('/normalizations/preview', [GtfsStudioController::class, 'preview'])->middleware('throttle:20,1');
         Route::post('/normalizations', [GtfsStudioController::class, 'store'])->middleware('throttle:5,1');
         Route::get('/normalizations', [GtfsStudioController::class, 'index']);

@@ -34,7 +34,11 @@ class PassengerLineSemanticsTest extends TestCase
         $processor = $this->mock(ProcessorService::class);
         $processor->shouldReceive('getBusPositions')->once()->with(1091)->andReturn([]);
         $processor->shouldReceive('getBusPositions')->once()->with(33859)->andReturn([]);
-        $this->mock(JourneyPatternRepository::class)->shouldReceive('forLine')->once()->with(735)->andReturn([]);
+        $processor->shouldReceive('syncLines')->once()->with(['373T-10'])->andReturn([
+            ['code' => '373T-10', 'sptrans_id' => 1091, 'sl' => 1, 'origin' => 'JD. ITÁPOLIS', 'destination' => 'METRÔ BRESSER'],
+            ['code' => '373T-10', 'sptrans_id' => 33859, 'sl' => 2, 'origin' => 'METRÔ BRESSER', 'destination' => 'JD. ITÁPOLIS'],
+        ]);
+        $this->mock(JourneyPatternRepository::class)->shouldReceive('officialForLine')->once()->with(735)->andReturn([]);
         $favorite = (new Favorite(['line_id' => 735]))->setRelation('line', $a);
         $this->mock(FavoriteRepository::class)->shouldReceive('getByUser')->once()->with(101)
             ->andReturn(new Collection([$favorite]));
@@ -57,6 +61,15 @@ class PassengerLineSemanticsTest extends TestCase
             ->assertJsonPath('data.line.destination', 'JD. ITÁPOLIS')
             ->assertJsonPath('data.line.sptrans_id', 33859)
             ->assertJsonPath('data.line.origin_lat', -23.5);
+
+        $this->getJson('/api/lines/search?term=373T-10')->assertOk()
+            ->assertJsonPath('data.0.code', '373T-10')
+            ->assertJsonPath('data.0.sptrans_id', 1091)
+            ->assertJsonPath('data.0.sl', 1)
+            ->assertJsonPath('data.0.origin', 'JD. ITÁPOLIS')
+            ->assertJsonPath('data.1.sptrans_id', 33859)
+            ->assertJsonPath('data.1.sl', 2)
+            ->assertJsonPath('data.1.origin', 'METRÔ BRESSER');
 
         $this->getJson('/api/lines?term=373T-10')->assertOk()
             ->assertJsonPath('data.data.0.origin', 'JD. ITÁPOLIS')
@@ -82,6 +95,24 @@ class PassengerLineSemanticsTest extends TestCase
         $this->assertSame('unknown_direction', $presented['semantic_status']);
         $this->assertNull($presented['expected_origin']);
         $this->assertNull($presented['origin_lat']);
+    }
+
+    public function test_missing_and_coincident_labels_retain_semantic_status_and_coordinate_provenance(): void
+    {
+        $missing = $this->line(735, 1091, 1)->forceFill(['headsign_secondary_to_primary' => ' ']);
+        $coincident = $this->line(736, 33859, 2)->forceFill(['headsign_secondary_to_primary' => ' metrô  bresser ']);
+
+        $missingView = LineDTO::fromModel($missing)->toArray();
+        $this->assertSame('missing_labels', $missingView['semantic_status']);
+        $this->assertSame('', $missingView['origin']);
+        $this->assertSame('METRÔ BRESSER', $missingView['destination']);
+        $this->assertNull($missingView['origin_lat']);
+
+        $coincidentView = LineDTO::fromModel($coincident)->toArray();
+        $this->assertSame('coincident_labels', $coincidentView['semantic_status']);
+        $this->assertSame('sptrans_tp_ts_sl_v1', $coincidentView['semantic_provenance']);
+        $this->assertSame(-23.5, $coincidentView['origin_lat']);
+        $this->assertSame(-46.6, $coincidentView['origin_lng']);
     }
 
     private function line(int $id, int $cl, ?int $sl): Line

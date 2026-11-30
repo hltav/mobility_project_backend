@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -16,6 +17,12 @@ class ProcessorService
     public function __construct()
     {
         $this->baseUrl = rtrim(config('services.processor.url', 'http://localhost:8080'), '/');
+    }
+
+    public function gtfsStudioRequest(string $method, string $path, string $token, array $body = []): Response
+    {
+        return Http::acceptJson()->withToken($token)->withoutRedirecting()->connectTimeout(3)->timeout(35)
+            ->send($method, $this->baseUrl.'/admin/gtfs'.$path, $method === 'POST' ? ['json' => $body] : []);
     }
 
     public function getBusPositions(int $sptransId): array

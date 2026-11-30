@@ -344,6 +344,66 @@ npm run dev  # Usa concurrently
 
 ---
 
+## GTFS operacional — fundação da OPE-45
+
+`gtfs.operational_journey_pattern_mappings` retorna uma linha por mapping elegível. Para patterns originais, vale a regra já usada no Journey Patterns: publicação ativa, mapping confirmado e vigente e direção GTFS idêntica, inclusive quando ambas são nulas. Para um pattern registrado como derivado, a view também exige aprovação vigente da identidade exata e a publicação de sua fonte apontando para o pai ou para a versão derivada. Assim, uma versão `ready` pode fornecer um percurso aprovado enquanto o seu feed de origem segue publicado. `publication_status` descreve o feed do mapping, e `eligibility_basis` informa `published_mapping` ou `approved_derivation`. As views `gtfs.active_*` mantêm o contrato de publicação existente.
+
+A tabela `ingest.operational_pattern_approval_events` guarda a sequência de decisões por mapping. O mapping é o vínculo canônico. A versão e o pattern registrados no evento apontam para a derivação imutável, de onde são recuperados fonte, pai, rota e linha/CL/SL. A view revalida a identidade atual da linha, a direção, a linhagem e a publicação. A última revisão governa o mapping, com validade no intervalo `[valid_from, valid_until)`. Uma revisão futura ou expirada não reativa a anterior. Uma revogação é um novo evento e pode ser registrada mesmo quando o mapping perdeu elegibilidade por outra razão.
+
+Na integração futura do Studio, a confirmação e a aprovação devem compartilhar uma transação. Usar a ordem de locks do Studio, revalidar a seleção e registrar revisão esperada + 1 com ator da sessão, motivo e evidência. Uma decisão concorrente deve falhar ou ser reapresentada ao administrador com a revisão atual. Revogar por nova revisão e tratar transições de estado do mapping na mesma transação, evitando reutilizar silenciosamente aprovações anteriores numa reconfirmação. Uma troca de feed deve reconciliar os mappings e aprovações antes de alterar o ponteiro. A publicação e a aprovação mantêm históricos independentes.
+
+A view define elegibilidade para a linha, sem escolher qual pattern usar em Stop Progress ou ETA. Onde houver uma referência operacional existente, a integração deve preservá-la por identidade. Se o contrato legado selecionava pela existência de um único pattern publicado, manter essa seleção enquanto ela for válida. Para alterar uma referência, exigir a identificação explícita do mapping escolhido e uma revisão esperada, mantendo o mapping anterior no histórico. Quando não houver referência inequívoca e existirem múltiplos candidatos elegíveis, expor a ambiguidade ao consumidor. O menor ID, a ordem dos resultados e a aprovação do percurso não definem precedência. Uma futura substituição e sua reversão devem registrar a referência anterior e a posterior na mesma transação da decisão correspondente.
+
+Os papéis `mobility_app` e `mobility_importer` recebem somente leitura da view operacional. O histórico e a view auxiliar são privados. O mecanismo autorizado de escrita e a adaptação dos leitores ficam para as próximas fases. Antes de trocar os leitores, identificar qualquer derivado já publicado sem aprovação nessa estrutura e tratar a migração de sua evidência explicitamente.
+
+A fixture SQL fica em `mobility_backend/tests/PostgreSQL/fixtures/operational_pattern_approvals.sql` e requer o cluster de testes isolado com o marcador existente. Aplicar a migration apenas no banco isolado para a validação e rodar a fixture como proprietário do schema. A fixture testa o contrato e encerra com rollback. O arquivo `mobility_backend/database/postgresql/diagnostics/operational_pattern_eligibility.sql` tem uma modalidade de baseline anterior à migration e uma modalidade de diagnóstico posterior, ambas somente leitura.
+
+---
+
+## PARA O CHAT DO FRONTEND ADMINISTRATIVO — OPE-54
+
+Os endpoints a seguir pertencem ao Laravel e usam Sanctum, flag do Studio, allowlist administrativa e ambiente `local/testing`. Enviar JSON com a autenticação da sessão. O Laravel rejeita `actor` e `actor_reference` no payload e injeta a identidade autenticada ao chamar o Processor. O token do Processor fica no servidor.
+
+| Operação | Método e URL | Campos do JSON |
+| --- | --- | --- |
+| Consultar decisão | `GET /api/v1/admin/gtfs/operational-mapping-approvals/{id}` | Sem corpo. `{id}` é o ID do mapping. |
+| Aprovar | `POST /api/v1/admin/gtfs/operational-mapping-approvals` | `operational_line_id`, `feed_version_id`, `route_id`, `pattern_id`, `expected_revision`, `reason`, `evidence_reference`. Opcionais: `gtfs_direction_id` (`0`, `1` ou `null`) e `valid_until` (RFC 3339 ou `null`). |
+| Revogar | `POST /api/v1/admin/gtfs/operational-mapping-approvals/{id}/revoke` | `expected_revision`, `reason`, `evidence_reference`. `{id}` é o ID do mapping. |
+
+IDs e revisão são inteiros JSON. Usar revisão `0` na primeira decisão. Ao repetir uma requisição por falha de comunicação, reenviar a mesma revisão e o mesmo payload. O Go retorna `201` para nova aprovação e `200` para revogação ou repetição idêntica da última decisão. Usar a revisão devolvida como base da decisão seguinte.
+
+A resposta bem-sucedida contém `data.mapping_id`, `revision`, `decision` (`approved` ou `revoked`), `actor_reference`, `reason`, `evidence_reference`, `valid_from`, `valid_until`, `recorded_at`, `publication_status` (`active` ou `inactive`) e `operationally_available` (booleano). Uma aprovação pode resultar em `inactive` e `true` quando o feed do derivado permanece inativo. A revogação retira a disponibilidade sem apagar o mapping.
+
+O Laravel mantém o status e o JSON estruturado do Go. Em `409`, apresentar `current_revision` quando presente e exibir `existing_mapping_ids` nos conflitos aplicáveis. Consultar o mapping pelo GET antes de uma nova decisão. Uma nova tentativa com a revisão atual exige confirmação do administrador. `422` pode conter `errors` de validação do Laravel ou `error` do Go, por exemplo `incompatible_operational_approval`. `401` indica falta de autenticação, `403` indica ausência na allowlist, `404` pode indicar Studio desabilitado, ambiente indisponível ou identidade ausente, `429` indica limite de requisições e `503` indisponibilidade interna. O endpoint legado de confirmação retorna `422 operational_approval_required` para derivados.
+
+A consulta retorna `200` com `data.mapping_id`, `revision`, `decision`, `valid_from`, `valid_until`, `publication_status` e `operationally_available`. Para mapping existente sem decisão, retorna `revision: 0`, `decision: null` e vigência nula. A disponibilidade permanece independente desse estado e pode ser verdadeira para um mapping original publicado. Uma aprovação expirada permanece como última decisão, com disponibilidade falsa. Mapping ausente retorna `404 operational_mapping_not_found`. A autorização é a mesma dos comandos administrativos, e a resposta usa `Cache-Control: no-store`.
+
+### Journey Patterns e reconciliação
+
+`GET /api/v1/lines/{id}/journey-patterns` mantém `contract_version: 1`, `data.patterns` e o motivo legado `no_active_confirmed_pattern` em caso de ausência. Para um derivado oficial de feed inativo, usar `official: true`, `matching_status: confirmed` e `publication_status: inactive`. A view de leitura `gtfs.operational_journey_patterns` carrega geometria e ocorrências a partir da mesma versão elegível e dá leitura ao papel restrito do Laravel. As rotas de preview conservam `official: false`. Stop Progress também usa a elegibilidade compartilhada, com a precedência descrita abaixo.
+
+Aplicar as migrations canônicas até `000016` no ambiente isolado antes de habilitar este leitor. O diagnóstico `mobility_backend/database/postgresql/diagnostics/operational_pattern_eligibility.sql` compara a cobertura publicada antiga com a relação nova. Para cada derivado publicado que apareça nessa diferença, conferir a identidade exata do mapping, a vigência e a evidência histórica. A implantação do leitor deve aguardar a decisão explícita para associações homologadas que precisem continuar visíveis. Registrar a aprovação pelo Studio após revisão administrativa e comparar novamente a cobertura. Nenhuma aprovação é gerada por migration ou pelo leitor. Comparar também os IDs e as vigências de #903 e #904 com o baseline real. Uma diferença envolvendo um mapping original, ou um conflito que impeça reconciliar a cobertura homologada, bloqueia a ativação do leitor até a revisão do caso.
+
+---
+
+## OPE-45 · Stop Progress, CP e ETA
+
+Stop Progress considera o conjunto elegível da linha. Se a resolução publicada anterior identifica um único mapping, só esse mapping pode manter a precedência e precisa continuar elegível. Quando essa referência fica inelegível, o progresso fica indisponível. Sem referência inequívoca anterior, um único mapping elegível pode ser usado. Com múltiplas alternativas, o endpoint retorna `unavailable` com `multiple_confirmed_patterns`, preservando a observação GPS no envelope. O contrato atual não tem seleção administrativa de um pattern primário entre múltiplos candidatos.
+
+A migration `000017` entrega ao papel Laravel a geometria PostGIS e as ocorrências das identidades elegíveis. A projeção verifica mapping, linha, feed e pattern antes de usar a geometria. As paradas usam os IDs, posições e sequências do mesmo feed. A resolução de CP consulta essas ocorrências e mantém os vínculos confirmados entre referência GTFS, parada canônica, CP SPTrans e linha/CL. CP ausente, repetido ou ambíguo não ganha identidade oficial. O ETA ainda exige identidade exata, projeção válida e evidência da previsão atual de CL/SL e prefixo. A coleta de GPS e previsões e os algoritmos de ETA permanecem com seus contratos atuais.
+
+Validar em cluster isolado com as migrations canônicas até `000017`. Depois da comparação da cobertura publicada e dos mappings #903 e #904, conferir o progresso e a disponibilidade de ETA dos derivados da 1012-10 sem alterar o ponteiro da publicação.
+
+---
+
+## OPE-45 · Semântica das linhas e cache
+
+Pesquisa e apresentação usam a identidade SPTrans e os rótulos do catálogo. SL1 mantém TS → TP e SL2 mantém TP → TS. Aprovação e revogação alteram a elegibilidade de um mapping. Os rótulos, a identidade, o código público, as referências de coordenadas e a disponibilidade da linha não dependem desse estado. As futuras correções semânticas persistidas pertencem à OPE-41.
+
+Journey Patterns, Stop Progress, CP e a consulta administrativa leem a elegibilidade diretamente do PostgreSQL. Os GETs oficiais de Journey Patterns e Stop Progress usam `Cache-Control: no-store`, inclusive quando não há resultados. Previews que informam a disponibilidade do mapping também consultam a relação compartilhada; sua geometria continua identificada como preview. Os caches de catálogo guardam metadados SPTrans sem estado de aprovação. O Valkey continua servindo as observações GPS e as previsões do provedor. Nenhuma chave de catálogo, posição ou previsão precisa ser invalidada em aprovação ou revogação.
+
+---
+
 ## 🔐 Variáveis de Ambiente
 
 ### Variáveis Essenciais

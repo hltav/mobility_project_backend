@@ -10,28 +10,18 @@ class OperationalStopRepository
     public function confirmedPatternCodes(int $lineId, int $cl, int $direction, int $feed, int $pattern): array
     {
         $rows = DB::select("WITH linked AS (
-            SELECT DISTINCT ps.pattern_sequence,st.id AS gtfs_stop_pk,st.gtfs_stop_id,
-                cp.sptrans_stop_code AS cp
+            SELECT DISTINCT o.pattern_sequence,o.gtfs_stop_pk,o.gtfs_stop_id,cp.sptrans_stop_code AS cp
             FROM public.lines l
-            JOIN public.line_route_mappings m ON m.line_id=l.id AND m.status='confirmed'
-              AND (m.valid_from IS NULL OR m.valid_from<=CURRENT_TIMESTAMP)
-              AND (m.valid_until IS NULL OR m.valid_until>CURRENT_TIMESTAMP)
-            JOIN ingest.feed_publications pub ON pub.active_feed_version_id=m.feed_version_id
-            JOIN ingest.feed_versions v ON v.id=m.feed_version_id AND v.state='ready'
-            JOIN ingest.feed_sources src ON src.id=v.feed_source_id AND src.source_kind='gtfs_schedule'
-            JOIN gtfs.journey_patterns p ON p.feed_version_id=m.feed_version_id AND p.id=m.pattern_id
-              AND p.route_id=m.route_id AND p.gtfs_direction_id IS NOT DISTINCT FROM m.gtfs_direction_id
-            JOIN gtfs.journey_pattern_stops ps ON ps.feed_version_id=p.feed_version_id AND ps.pattern_id=p.id
-            JOIN gtfs.stops st ON st.feed_version_id=ps.feed_version_id AND st.id=ps.gtfs_stop_pk
-            JOIN public.stop_source_references g ON g.feed_version_id=st.feed_version_id AND g.gtfs_stop_pk=st.id
-              AND g.external_stop_id=st.gtfs_stop_id AND g.source_kind='gtfs' AND g.status='confirmed' AND g.provider=src.provider
+            JOIN gtfs.operational_journey_pattern_occurrences o ON o.line_id=l.id AND o.source_kind='gtfs_schedule'
+            JOIN public.stop_source_references g ON (g.feed_version_id,g.gtfs_stop_pk)=(o.feed_version_id,o.gtfs_stop_pk)
+              AND g.external_stop_id=o.gtfs_stop_id AND g.source_kind='gtfs' AND g.status='confirmed' AND g.provider=o.feed_provider
             JOIN public.stop_source_references cp ON cp.stop_id=g.stop_id AND cp.source_kind='sptrans'
               AND cp.provider='sptrans' AND cp.status='confirmed'
             JOIN public.line_stop_sources ls ON ls.line_id=l.id AND ls.stop_id=cp.stop_id
               AND ls.source='sptrans' AND ls.status='confirmed' AND ls.feed_version_id IS NULL
               AND ls.external_line_id=l.sptrans_line_id::text AND ls.external_stop_id=cp.external_stop_id
             WHERE l.id=? AND l.provider='sptrans' AND l.sptrans_line_id=? AND l.sptrans_direction=?
-              AND p.feed_version_id=? AND p.id=?
+              AND o.feed_version_id=? AND o.pattern_id=?
         ) SELECT *,count(*) OVER (PARTITION BY pattern_sequence) AS codes,
             count(*) OVER (PARTITION BY cp) AS occurrences FROM linked", [$lineId,$cl,$direction,$feed,$pattern]);
         $out = [];
