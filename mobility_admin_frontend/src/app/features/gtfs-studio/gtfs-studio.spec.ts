@@ -162,6 +162,25 @@ test('consulta a linha selecionada e preserva ocorrências repetidas na ordem do
   expect(query<HTMLTableRowElement>('section[aria-labelledby="operational-lines"] tbody tr').cells[6].textContent?.trim()).toBe('—');
 });
 
+test('mantém mapa e paradas acessíveis ao abrir os identificadores técnicos', () => {
+  search(code);
+  http.expectOne(url).flush({ data: catalog });
+  fixture.detectChanges();
+
+  const map = query('ot-gtfs-pattern-map');
+  const stops = query('[aria-labelledby="studio-stops-title"]');
+  const technical = query<HTMLDetailsElement>('details.pattern-details');
+  expect(technical.open).toBe(false);
+  expect(technical.textContent).toContain('GTFS Shape ID');
+  expect(technical.textContent).toContain('shape-a');
+
+  technical.open = true;
+  fixture.detectChanges();
+  expect(query('ot-gtfs-pattern-map')).toBe(map);
+  expect(query('[aria-labelledby="studio-stops-title"]')).toBe(stops);
+  expect(stops.querySelectorAll('.stop-row')).toHaveLength(2);
+});
+
 test('distingue linha cadastrada sem GTFS, indisponibilidade e código incompatível', () => {
   search('!');
   http.expectNone(url);

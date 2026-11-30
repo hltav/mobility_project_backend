@@ -1,4 +1,4 @@
-.review-panel { margin: 0 0 12px; padding: 14px; }
+.review-panel { padding: 14px; }
 .review-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
 .review-heading h3 { font-size: 14px; font-weight: 800; }
 .review-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-block: 12px; }

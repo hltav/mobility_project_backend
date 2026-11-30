@@ -107,16 +107,57 @@
             </select>
           </div>
         }
+        @if (pattern()) {
+          <div class="pattern-actions">
+            @if (!reviewing() && result.data.lines.length) {
+              <button class="button secondary" type="button" (click)="reviewing.set(true)">Associar pattern à linha</button>
+            }
+            @if (!editing() && canEdit()) {
+              <button class="button secondary" type="button" (click)="editing.set(true)">Criar patterns derivados</button>
+            }
+          </div>
+        }
       </div>
 
       @if (pattern(); as selected) {
+        <div class="studio-workbench">
+          <div class="studio-visualization">
+            <ot-gtfs-pattern-map [pattern]="selected" [selected]="selectedOccurrence()" [marks]="marks()" [traces]="traces()" [vehicles]="vehicles()"
+              [cartographicStyle]="mapStyle()" (styleChanged)="mapStyle.set($event)" (occurrenceSelected)="selectStop($event, true)" />
+            <section class="studio-stops" aria-labelledby="studio-stops-title">
+              <h3 id="studio-stops-title">Ocorrências de paradas <span>{{ selected.stops.length }}</span></h3>
+              <ol>
+                @for (stop of selected.stops; track $index) {
+                  <li>
+                    <button #stopRow type="button" class="stop-row" [attr.aria-pressed]="selectedOccurrence() === $index"
+                      (click)="selectStop($index)" [style.--stop-segment]="marks().get($index)?.[0] ?? null"
+                      [style.--stop-segment-shared]="marks().get($index)?.[1] ?? null">
+                      <span class="stop-sequence">{{ stop.sequence }}</span>
+                      <span><strong>{{ stop.name || stop.gtfs_stop_id }}</strong>
+                        <small>{{ stop.gtfs_stop_id }}@if (stop.lat === null || stop.lng === null) { · Sem coordenadas }</small>
+                      </span>
+                    </button>
+                  </li>
+                } @empty {
+                  <li class="section-text">Nenhuma ocorrência retornada.</li>
+                }
+              </ol>
+            </section>
+          </div>
+          @if (reviewing() || editing()) {
+            <div class="studio-tools">
+              @if (reviewing() && reviewPattern(); as target) {
+                <ot-pattern-review [pattern]="target" [lines]="result.data.lines" [mappings]="result.data.mappings"
+                  (closed)="reviewing.set(false)" (saved)="refreshAfterAssociation(result.data.code)" />
+              }
+              @if (editing() && originalPattern(); as original) {
+                <ot-derived-pattern-editor [pattern]="original" [code]="result.data.code" [lines]="result.data.lines"
+                  (closed)="editing.set(false)" />
+              }
+            </div>
+          }
+        </div>
         <dl class="pattern-metadata">
-          <div><dt>Feed version ID</dt><dd>{{ selected.feed_version_id }}</dd></div>
-          <div><dt>Route ID</dt><dd>{{ selected.route_id }} @if (derivedPattern()?.gtfs_route_id ?? route()?.gtfs_route_id; as routeId) { <small>· {{ routeId }}</small> }</dd></div>
-          <div><dt>Pattern ID</dt><dd>{{ selected.pattern_id }}</dd></div>
-          <div><dt>Shape ID</dt><dd>{{ selected.shape_id ?? '—' }}</dd></div>
-          <div><dt>GTFS Shape ID</dt><dd>{{ selected.gtfs_shape_id ?? '—' }}</dd></div>
-          <div><dt>Direção GTFS</dt><dd>{{ selected.gtfs_direction_id ?? '—' }}</dd></div>
           @let announcedDestination = originalPattern()?.gtfs_headsign ?? derivedPattern()?.headsign;
           @let firstStop = originalPattern()?.first_stop ?? derivedPattern()?.origin;
           @let lastStop = originalPattern()?.last_stop ?? derivedPattern()?.destination;
@@ -134,51 +175,18 @@
             </div>
           }
         </dl>
-        <div class="pattern-actions">
-          @if (!editing() && canEdit()) {
-            <button class="button secondary" type="button" (click)="editing.set(true)">Criar patterns derivados</button>
-          }
-          @if (!reviewing() && result.data.lines.length) {
-            <button class="button secondary" type="button" (click)="reviewing.set(true)">Associar pattern à linha</button>
-          }
-        </div>
-        @if (reviewing() && reviewPattern(); as target) {
-          <ot-pattern-review [pattern]="target" [lines]="result.data.lines" [mappings]="result.data.mappings"
-            (closed)="reviewing.set(false)" (saved)="refreshAfterAssociation(result.data.code)" />
-        }
-        <div class="studio-visualization">
-          <div class="studio-map">
-            @if (!selected.geometry) {
-              <p class="map-note">O pattern não possui geometria válida. O mapa mostra as ocorrências com coordenadas.</p>
-            }
-            <ot-gtfs-pattern-map [pattern]="selected" [selected]="selectedOccurrence()" [marks]="marks()" [traces]="traces()" [vehicles]="vehicles()"
-              [cartographicStyle]="mapStyle()" (styleChanged)="mapStyle.set($event)" (occurrenceSelected)="selectStop($event, true)" />
-          </div>
-          <div class="studio-stops">
-            <h3>Ocorrências de paradas <span>{{ selected.stops.length }}</span></h3>
-            <ol>
-              @for (stop of selected.stops; track $index) {
-                <li>
-                  <button #stopRow type="button" class="stop-row" [attr.aria-pressed]="selectedOccurrence() === $index"
-                    (click)="selectStop($index)" [style.--stop-segment]="marks().get($index)?.[0] ?? null"
-                    [style.--stop-segment-shared]="marks().get($index)?.[1] ?? null">
-                    <span class="stop-sequence">{{ stop.sequence }}</span>
-                    <span><strong>{{ stop.name || stop.gtfs_stop_id }}</strong>
-                      <small>{{ stop.gtfs_stop_id }}@if (stop.lat === null || stop.lng === null) { · Sem coordenadas }</small>
-                    </span>
-                  </button>
-                </li>
-              } @empty {
-                <li class="section-text">Nenhuma ocorrência retornada.</li>
-              }
-            </ol>
-          </div>
-        </div>
+        <details class="pattern-details">
+          <summary>Identificadores e direção GTFS</summary>
+          <dl class="pattern-technical">
+            <div><dt>Feed version ID</dt><dd>{{ selected.feed_version_id }}</dd></div>
+            <div><dt>Route ID</dt><dd>{{ selected.route_id }} @if (derivedPattern()?.gtfs_route_id ?? route()?.gtfs_route_id; as routeId) { <small>· {{ routeId }}</small> }</dd></div>
+            <div><dt>Pattern ID</dt><dd>{{ selected.pattern_id }}</dd></div>
+            <div><dt>Shape ID</dt><dd>{{ selected.shape_id ?? '—' }}</dd></div>
+            <div><dt>GTFS Shape ID</dt><dd>{{ selected.gtfs_shape_id ?? '—' }}</dd></div>
+            <div><dt>Direção GTFS</dt><dd>{{ selected.gtfs_direction_id ?? '—' }}</dd></div>
+          </dl>
+        </details>
         @if (originalPattern(); as original) {
-          @if (editing()) {
-            <ot-derived-pattern-editor [pattern]="original" [code]="result.data.code" [lines]="result.data.lines"
-              (closed)="editing.set(false)" />
-          }
           <details class="studio-trips">
             <summary>Viagens do pattern ({{ original.trips.length }})</summary>
             @if (original.trips.length) {
