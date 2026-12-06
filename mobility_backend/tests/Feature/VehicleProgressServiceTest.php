@@ -33,8 +33,8 @@ class VehicleProgressServiceTest extends TestCase
             $repo=$this->createMock(VehicleProgressRepository::class);
             $repo->method('project')->willReturn([$row]);
             $line=new Line; $line->setRawAttributes(['id'=>7,'provider'=>'sptrans','sptrans_id'=>99,'sptrans_direction'=>1]);
-            $out=(new VehicleProgressService($cache,$repo))->forLine($line,[['feed_version_id'=>90,'pattern_id'=>901,
-                'gtfs_direction_id'=>0,'matching_status'=>'confirmed','publication_status'=>'active']]);
+            $out=(new VehicleProgressService($cache,$repo))->forLine($line,[['mapping_id'=>11,'feed_version_id'=>90,'pattern_id'=>901,
+                'gtfs_direction_id'=>0,'matching_status'=>'confirmed','operationally_eligible'=>true,'publication_status'=>'inactive']]);
             $v=$out['vehicles'][0];
             $this->assertSame('estimated',$v['eta']['status']);
             $this->assertSame(1,$v['eta_minutes']);
@@ -64,8 +64,8 @@ class VehicleProgressServiceTest extends TestCase
             $repo=$this->createMock(VehicleProgressRepository::class);
             $repo->method('project')->willReturn([$this->row()]);
             $line=new Line; $line->setRawAttributes(['id'=>7,'provider'=>'sptrans','sptrans_id'=>99,'sptrans_direction'=>1]);
-            $out=(new VehicleProgressService($cache,$repo))->forLine($line,[['feed_version_id'=>90,'pattern_id'=>901,
-                'matching_status'=>'confirmed','publication_status'=>'active']]);
+            $out=(new VehicleProgressService($cache,$repo))->forLine($line,[['mapping_id'=>11,'feed_version_id'=>90,'pattern_id'=>901,
+                'matching_status'=>'confirmed','operationally_eligible'=>true,'publication_status'=>'inactive']]);
             $this->assertSame('unavailable',$out['vehicles'][0]['eta']['status']);
             $this->assertNull($out['vehicles'][0]['eta_minutes']);
             $this->assertSame('confirmed_pattern_stop_cp_link_missing',$out['vehicles'][0]['eta']['reason']);
@@ -99,8 +99,8 @@ class VehicleProgressServiceTest extends TestCase
                 $second=$this->row(); $second['n']=1;
                 $repo->method('project')->willReturn([$this->row(),$second]);
                 $line=new Line; $line->setRawAttributes(['id'=>7,'provider'=>'sptrans','sptrans_id'=>99,'sptrans_direction'=>1]);
-                $out=(new VehicleProgressService($cache,$repo))->forLine($line,[['feed_version_id'=>90,'pattern_id'=>901,
-                    'matching_status'=>'confirmed','publication_status'=>'active']]);
+                $out=(new VehicleProgressService($cache,$repo))->forLine($line,[['mapping_id'=>11,'feed_version_id'=>90,'pattern_id'=>901,
+                    'matching_status'=>'confirmed','operationally_eligible'=>true,'publication_status'=>'active']]);
                 foreach ($out['vehicles'] as $i=>$v) {
                     $this->assertSame('matched',$v['match_status']);
                     $this->assertSame(350.0,$v['remaining_distance_m']);

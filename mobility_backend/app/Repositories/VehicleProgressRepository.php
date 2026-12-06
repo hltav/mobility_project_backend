@@ -12,15 +12,27 @@ class VehicleProgressRepository
         if (!$patterns || !$observations) {
             return [];
         }
-        $prefix = $preview ? 'gtfs.' : 'gtfs.active_';
-        $ready = $preview ? "JOIN ingest.feed_versions v ON v.id=p.feed_version_id AND v.state='ready'" : '';
+        $paths = $preview
+            ? "SELECT p.feed_version_id,p.id AS pattern_id,p.gtfs_direction_id,s.path_geom,NULL::bigint AS mapping_id
+                FROM requested r JOIN gtfs.journey_patterns p ON (p.feed_version_id,p.id)=(r.feed_version_id,r.pattern_id)
+                JOIN gtfs.shapes s ON (s.feed_version_id,s.id)=(p.feed_version_id,p.shape_id) AND s.geometry_status='valid'
+                JOIN ingest.feed_versions v ON v.id=p.feed_version_id AND v.state='ready'"
+            : "SELECT p.feed_version_id,p.pattern_id,p.gtfs_direction_id,p.path_geom,p.mapping_id
+                FROM requested r JOIN gtfs.operational_journey_pattern_paths p
+                 ON (p.mapping_id,p.line_id,p.feed_version_id,p.pattern_id)=(r.mapping_id,r.line_id,r.feed_version_id,r.pattern_id)";
+        $occurrences = $preview
+            ? "SELECT p.feed_version_id,p.pattern_id,st.id AS gtfs_stop_pk,ps.pattern_sequence,st.gtfs_stop_id,st.name,st.position_geom
+                FROM paths p JOIN gtfs.journey_pattern_stops ps ON (ps.feed_version_id,ps.pattern_id)=(p.feed_version_id,p.pattern_id)
+                JOIN gtfs.stops st ON (st.feed_version_id,st.id)=(ps.feed_version_id,ps.gtfs_stop_pk)"
+            : "SELECT o.feed_version_id,o.pattern_id,o.gtfs_stop_pk,o.pattern_sequence,o.gtfs_stop_id,o.name,o.position_geom
+                FROM paths p JOIN gtfs.operational_journey_pattern_occurrences o
+                 ON (o.mapping_id,o.feed_version_id,o.pattern_id)=(p.mapping_id,p.feed_version_id,p.pattern_id)";
         $sql = "WITH requested AS (
-            SELECT * FROM jsonb_to_recordset(?::jsonb) AS x(feed_version_id bigint,pattern_id bigint)
+            SELECT * FROM jsonb_to_recordset(?::jsonb) AS x(mapping_id bigint,line_id bigint,feed_version_id bigint,pattern_id bigint)
         ), paths AS (
-            SELECT p.feed_version_id,p.id AS pattern_id,p.gtfs_direction_id,s.path_geom
-            FROM requested r JOIN {$prefix}journey_patterns p ON p.feed_version_id=r.feed_version_id AND p.id=r.pattern_id
-            JOIN {$prefix}shapes s ON s.feed_version_id=p.feed_version_id AND s.id=p.shape_id AND s.geometry_status='valid'
-            {$ready}
+            {$paths}
+        ), occurrences AS (
+            {$occurrences}
         ), raw_segments AS (
             SELECT p.*,d.path[1] AS segment_index,d.geom AS segment,
                 public.ST_Length(d.geom) AS length_2d,public.ST_Length(d.geom::public.geography) AS length_m
@@ -38,10 +50,8 @@ class VehicleProgressRepository
                 public.ST_SetSRID(public.ST_MakePoint(o.lng,o.lat),4326) AS point
             FROM paths p CROSS JOIN points o
             UNION ALL
-            SELECT p.feed_version_id,p.pattern_id,'stop',st.id,ps.pattern_sequence,st.gtfs_stop_id,st.name,st.position_geom
-            FROM paths p JOIN {$prefix}journey_pattern_stops ps ON ps.feed_version_id=p.feed_version_id AND ps.pattern_id=p.pattern_id
-            JOIN {$prefix}stops st ON st.feed_version_id=ps.feed_version_id AND st.id=ps.gtfs_stop_pk
-            WHERE st.position_geom IS NOT NULL
+            SELECT o.feed_version_id,o.pattern_id,'stop',o.gtfs_stop_pk,o.pattern_sequence,o.gtfs_stop_id,o.name,o.position_geom
+            FROM occurrences o WHERE o.position_geom IS NOT NULL
         ), feet AS (
             SELECT t.*,s.segment_index,s.prefix_m,s.segment,
                 public.ST_LineLocatePoint(s.segment,t.point) AS local_fraction
@@ -69,7 +79,7 @@ class VehicleProgressRepository
         SELECT l.target_id AS n,l.feed_version_id,l.pattern_id,p.gtfs_direction_id,l.along_m,l.lateral_m,l.ambiguous,l.segment_index,
             public.ST_Y(l.projected) AS projected_lat,public.ST_X(l.projected) AS projected_lng,
             (SELECT sum(length_m) FROM segments s WHERE s.feed_version_id=l.feed_version_id AND s.pattern_id=l.pattern_id) AS total_m,
-            (SELECT count(*) FROM {$prefix}journey_pattern_stops ps WHERE ps.feed_version_id=l.feed_version_id AND ps.pattern_id=l.pattern_id) AS expected_stops,
+            (SELECT count(*) FROM occurrences o WHERE (o.feed_version_id,o.pattern_id)=(l.feed_version_id,l.pattern_id)) AS expected_stops,
             coalesce((SELECT jsonb_agg(jsonb_build_object('id',s.target_id,'gtfs_stop_id',s.gtfs_stop_id,'name',s.name,
                 'pattern_sequence',s.pattern_sequence,'along_m',s.along_m,'lateral_distance_m',s.lateral_m,'ambiguous',s.ambiguous)
                 ORDER BY s.pattern_sequence) FROM located s WHERE s.feed_version_id=l.feed_version_id

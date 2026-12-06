@@ -362,3 +362,23 @@ go test ./...
 - O backend deve tratar falhas de rede e retornar dados seguros ao cliente.
 - Mantenha este documento sincronizado com `mobility_processor/internal/api/handler.go` e `mobility_backend/app/Services/ProcessorService.php`.
 """
+
+## GTFS Studio · aprovação operacional de mappings derivados
+
+Rotas internas disponíveis com `GTFS_STUDIO_ENABLED=true` e o Bearer `PROCESSOR_ADMIN_TOKEN`. O Laravel deve preencher `actor` com o ID autenticado convertido em string decimal positiva, aplicando sua autorização administrativa antes de encaminhar o pedido. Os endpoints não publicam feeds.
+
+- `GET /admin/gtfs/operational-mapping-approvals/{id}` consulta o mapping e a última decisão no mesmo snapshot PostgreSQL. Retorna **200** com `data.mapping_id`, `revision`, `decision`, `valid_from`, `valid_until`, `publication_status` e `operationally_available`. Sem evento, a revisão é `0` e decisão e vigência são nulas. Mapping inexistente retorna **404** `operational_mapping_not_found`. IDs inválidos retornam **422** `invalid_operational_mapping_id`. A consulta é somente leitura e usa `Cache-Control: no-store`.
+- `POST /admin/gtfs/operational-mapping-approvals` recebe `operational_line_id`, `feed_version_id`, `route_id`, `pattern_id`, `expected_revision`, `actor`, `reason` e `evidence_reference`. `gtfs_direction_id` é opcional e aceita `0`, `1` ou `null`; quando presente, deve corresponder exatamente ao pattern. `valid_until` é opcional, em RFC 3339, e deve ser posterior ao início imediato da aprovação. A criação de uma revisão retorna **201** mesmo quando o mapping já existia.
+- `POST /admin/gtfs/operational-mapping-approvals/{id}/revoke` usa o **ID do mapping**. Recebe `expected_revision`, `actor`, `reason` e `evidence_reference`. Retorna **200** e registra uma nova revisão, preservando o mapping e o histórico.
+- `expected_revision: 0` representa ausência de decisão anterior. Repetir o último pedido com a revisão anterior e os mesmos valores normalizados retorna **200**, sem novo evento. Um pedido divergente ou superado retorna **409** e, quando lida pelo serviço, informa `current_revision`.
+- As respostas bem-sucedidas têm `data` com `mapping_id`, `revision`, `decision` (`approved` ou `revoked`), `actor_reference`, `reason`, `evidence_reference`, `valid_from`, `valid_until`, `recorded_at`, `publication_status` e `operationally_available`. O último campo é calculado pela view PostgreSQL, inclusive em repetição.
+- **400** `invalid_request` para JSON inválido ou campos desconhecidos. **401** segue a autorização interna. **404** identifica mapping, feed ou linha ausente. **409** cobre revisão obsoleta, aprovação ausente para revogar, mapping que precisa de revisão ou conflito operacional. `operational_approval_conflict` inclui `existing_mapping_ids`. **422** cobre payload, validade ou identidade incompatível. **429** indica concorrência limite do Studio e **503** indisponibilidade da autorização, do banco ou do serviço.
+- A confirmação legada em `POST /admin/gtfs/line-route-mappings` retorna **422** `operational_approval_required` para derivados. A via de aprovação mantém o original vigente e recusa outra aprovação derivada já elegível para a mesma linha ou outra associação confirmada conflitante para o mesmo pattern. Revogar conserva o estado do mapping. Os leitores do passageiro consultam a elegibilidade compartilhada para refletir a decisão.
+
+A migration PostgreSQL 000015 expõe somente funções restritas de leitura da última decisão e registro de um evento a `mobility_importer`. A homologação do fluxo Go usa o executor PostgreSQL isolado com a configuração de teste, após as migrations 000014 e 000015:
+
+```sh
+docker compose --env-file "$OPE45_TEST_ENV" -f docker-compose.postgresql-test.yml \
+  run --rm --no-deps -e TEST_PG_EXECUTE=1 processor-tests \
+  go test ./internal/integration -run '^TestStudioOperationalApprovalLifecycle$' -count=1
+```

@@ -1,0 +1,5 @@
+DROP VIEW gtfs.operational_journey_pattern_mappings;
+DROP TRIGGER operational_pattern_approval_guard ON ingest.operational_pattern_approval_events;
+DROP FUNCTION ingest.guard_operational_pattern_approval();
+DROP VIEW ingest.operational_derived_mapping_identities;
+DROP TABLE ingest.operational_pattern_approval_events;

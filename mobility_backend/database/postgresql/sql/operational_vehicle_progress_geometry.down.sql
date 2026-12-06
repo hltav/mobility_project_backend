@@ -1,0 +1,2 @@
+DROP VIEW gtfs.operational_journey_pattern_occurrences;
+DROP VIEW gtfs.operational_journey_pattern_paths;
