@@ -1,7 +1,7 @@
 <section class="panel review-panel" aria-labelledby="pattern-review-title">
   <div class="review-heading">
     <div>
-      <h3 id="pattern-review-title">Conferir associação do pattern</h3>
+      <h3 id="pattern-review-title">{{ derived() ? 'Decisão operacional do pattern derivado' : 'Conferir associação do pattern' }}</h3>
     </div>
     <button class="button secondary" type="button" [disabled]="saving()" (click)="closed.emit()">Fechar conferência</button>
   </div>
@@ -10,6 +10,7 @@
     <div><dt>Feed version ID</dt><dd>{{ currentPattern.feed_version_id }}</dd></div>
     <div><dt>Route ID</dt><dd>{{ currentPattern.route_id }}</dd></div>
     <div><dt>Pattern ID</dt><dd>{{ currentPattern.pattern_id }}</dd></div>
+    @if (derived()) { <div><dt>Direção GTFS</dt><dd>{{ currentPattern.gtfs_direction_id ?? '—' }}</dd></div> }
     <div><dt>Shape ID</dt><dd>{{ currentPattern.shape_id ?? '—' }}</dd></div>
     <div><dt>Destino anunciado GTFS</dt><dd>{{ currentPattern.headsign || '—' }}</dd></div>
     <div><dt>Primeira parada GTFS</dt><dd>{{ currentPattern.firstStop?.name || currentPattern.firstStop?.gtfs_stop_id || '—' }}</dd></div>
@@ -19,7 +20,7 @@
   <label class="review-line-label" for="mapping-line">Linha operacional</label>
   <select #line id="mapping-line" [disabled]="saving()" (change)="setLine(line.value)">
     <option value="">Selecione uma linha</option>
-    @for (item of lines(); track item.id) {
+    @for (item of reviewLines(); track item.id) {
       <option [value]="item.id">{{ item.oriented_description ?? '—' }} · ID {{ item.id }} · CL {{ item.cl ?? '—' }} · SL {{ item.sl ?? '—' }}</option>
     }
   </select>
@@ -27,7 +28,7 @@
     <dl class="review-fields">
       <div><dt>Origem esperada</dt><dd>{{ operational.expected_origin ?? '—' }}</dd></div>
       <div><dt>Destino esperado</dt><dd>{{ operational.expected_destination ?? '—' }}</dd></div>
-      <div><dt>Mapping no pattern</dt><dd>{{ current() ? 'Existente' : 'Sem mapping vigente' }}
+      <div><dt>{{ derived() ? 'Associação do pattern' : 'Mapping no pattern' }}</dt><dd>{{ current() ? 'Existente' : 'Sem mapping vigente' }}
         @if (current(); as mapping) { · #{{ mapping.id }} · {{ statusLabel(mapping) }} }
       </dd></div>
     </dl>
@@ -56,21 +57,71 @@
     }
   }
   @if (selectedLine()) {
+    @if (derived()) {
+      @if (loadingApproval()) {
+        <p class="section-text" role="status">Consultando revisão operacional…</p>
+      }
+      @if (approvalReadError(); as error) {
+        <p class="section-text mapping-error" role="alert">{{ error }}</p>
+      }
+      @if (approval() !== undefined && !approvalMatchesCatalog()) {
+        <p class="section-text" role="status">O mapping mudou no catálogo. Atualize a revisão operacional.</p>
+      }
+      @if (approval(); as state) {
+        <dl class="review-fields" aria-live="polite">
+          <div><dt>Decisão operacional</dt><dd>
+            @switch (state.decision) {
+              @case ('approved') { {{ approvalInEffect() ? 'Aprovado' : 'Aprovado · fora da vigência' }} }
+              @case ('revoked') { Revogado }
+              @default { Sem decisão registrada }
+            }
+            · Revisão {{ state.revision }} · Mapping #{{ state.mapping_id }}
+          </dd></div>
+          <div><dt>Elegibilidade operacional</dt><dd>{{ operationallyEligible() ? 'Elegível' : 'Não elegível' }}</dd></div>
+          <div><dt>Publicação do feed</dt><dd>{{ state.publication_status === 'active' ? 'Ativa' : 'Inativa' }}</dd></div>
+        </dl>
+      } @else if (approval() === null) {
+        <p class="section-text" role="status">Sem mapping correspondente · Revisão inicial 0.</p>
+      }
+      <div class="review-actions">
+        @if (resultPwa(); as href) {
+          <a class="button secondary" [href]="href" target="_blank" rel="noopener noreferrer">Abrir no PWA</a>
+        }
+        <button class="button secondary" type="button" [disabled]="loadingApproval() || saving()" (click)="refreshApproval()">Atualizar revisão operacional</button>
+        @if (revocableApproval() && !revoking()) {
+          <button class="button secondary" type="button" [disabled]="saving()" (click)="prepareRevocation()">Revogar aprovação</button>
+        }
+      </div>
+    }
     <form class="mapping-form" (submit)="save($event)" novalidate>
       <fieldset [disabled]="saving()">
-        <legend>Salvar associação</legend>
+        <legend>
+          @if (revoking()) { Revogar aprovação operacional }
+          @else if (derived()) { Registrar aprovação }
+          @else { Salvar associação }
+        </legend>
+        @if (revoking() && approval() !== undefined && !decisionReady()) {
+          <p class="section-text" role="status">A aprovação selecionada não está disponível para revogação. Confira a decisão atual.</p>
+        }
         <label class="review-line-label" for="mapping-reason">Justificativa</label>
         <textarea #justification id="mapping-reason" rows="2" required aria-describedby="mapping-reason-count"
           [value]="reason()" [attr.aria-invalid]="reasonLength() > reasonLimit" (input)="reason.set(justification.value); checked.set(false)"></textarea>
         <p class="section-text" id="mapping-reason-count">{{ reasonLength() }}/{{ reasonLimit }} caracteres</p>
-        <label class="review-toggle">
-          <input type="radio" name="mapping-mode" value="pending" [checked]="!confirm()" (change)="changeMode(false)">
-          Salvar como pendente
-        </label>
-        <label class="review-toggle">
-          <input type="radio" name="mapping-mode" value="confirmed" [checked]="confirm()" (change)="changeMode(true)">
-          Confirmar associação em feed ativo
-        </label>
+        @if (derived()) {
+          <label class="review-line-label" for="approval-evidence">Referência de evidência</label>
+          <textarea #reference id="approval-evidence" rows="2" required aria-describedby="approval-evidence-count"
+            [value]="evidence()" [attr.aria-invalid]="evidenceLength() > evidenceLimit" (input)="evidence.set(reference.value); checked.set(false)"></textarea>
+          <p class="section-text" id="approval-evidence-count">{{ evidenceLength() }}/{{ evidenceLimit }} caracteres</p>
+        } @else {
+          <label class="review-toggle">
+            <input type="radio" name="mapping-mode" value="pending" [checked]="!confirm()" (change)="changeMode(false)">
+            Salvar como pendente
+          </label>
+          <label class="review-toggle">
+            <input type="radio" name="mapping-mode" value="confirmed" [checked]="confirm()" (change)="changeMode(true)">
+            Confirmar associação em feed ativo
+          </label>
+        }
 
         @if (conflict()) {
           <div class="mapping-conflict">
@@ -90,22 +141,36 @@
                 <option value="">Selecione o mapping</option>
                 @for (id of conflictIds(); track id) { <option [value]="id">Mapping #{{ id }}</option> }
               </select>
-            } @else {
+            } @else if (!derived()) {
               <p class="section-text">A substituição exige um único conflito elegível retornado pelo backend.</p>
             }
-            <button class="button secondary" type="button" (click)="clearConflict()">Limpar tentativa de substituição</button>
+            @if (!derived()) {
+              <button class="button secondary" type="button" (click)="clearConflict()">Limpar tentativa de substituição</button>
+            }
           </div>
         }
 
         <label class="review-toggle">
-          <input #ack id="mapping-ack" type="checkbox" [checked]="checked()" (change)="checked.set(ack.checked)">
-          @if (replaceId(); as id) {
+          <input #ack id="mapping-ack" type="checkbox" [checked]="checked()"
+            [disabled]="derived() && !decisionReady()" (change)="checked.set(ack.checked)">
+          @if (revoking()) {
+            Conferi a revisão, o pattern, a linha e a evidência e autorizo revogar a aprovação operacional.
+          } @else if (derived()) {
+            Conferi a revisão, o pattern, a linha e a evidência e autorizo a aprovação operacional.
+          } @else if (replaceId(); as id) {
             Conferi a seleção e autorizo substituir o mapping #{{ id }}.
           } @else {
             Conferi o pattern e a linha operacional e autorizo salvar esta associação.
           }
         </label>
-        <button class="button primary" type="submit" [disabled]="!canSave()">{{ saving() ? 'Salvando associação…' : 'Salvar associação' }}</button>
+        <button class="button primary" type="submit" [disabled]="!canSave()">
+          @if (revoking()) { {{ saving() ? 'Registrando revogação…' : 'Confirmar revogação' }} }
+          @else if (derived()) { {{ saving() ? 'Registrando aprovação…' : 'Aprovar operação' }} }
+          @else { {{ saving() ? 'Salvando associação…' : 'Salvar associação' }} }
+        </button>
+        @if (revoking()) {
+          <button class="button secondary" type="button" (click)="cancelRevocation()">Cancelar revogação</button>
+        }
       </fieldset>
     </form>
   }

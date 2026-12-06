@@ -8,6 +8,7 @@ import type { VehiclePosition } from './vehicle-evidence';
 import type { GtfsPattern, SemanticLine } from './gtfs-catalog';
 import { GtfsPatternMap } from './gtfs-pattern-map';
 import { GtfsStudio } from './gtfs-studio';
+import type { OperationalApprovalState, PatternMapping } from './pattern-mapping';
 
 @Component({ selector: 'ot-gtfs-pattern-map', template: '' })
 class MapStub {
@@ -160,6 +161,25 @@ test('consulta a linha selecionada e preserva ocorrências repetidas na ordem do
   expect(query('.stop-row').textContent).toContain('Sem coordenadas');
   expect(root.textContent).toContain('Derivações de outros patterns');
   expect(query<HTMLTableRowElement>('section[aria-labelledby="operational-lines"] tbody tr').cells[6].textContent?.trim()).toBe('—');
+});
+
+test('mantém mapa e paradas acessíveis ao abrir os identificadores técnicos', () => {
+  search(code);
+  http.expectOne(url).flush({ data: catalog });
+  fixture.detectChanges();
+
+  const map = query('ot-gtfs-pattern-map');
+  const stops = query('[aria-labelledby="studio-stops-title"]');
+  const technical = query<HTMLDetailsElement>('details.pattern-details');
+  expect(technical.open).toBe(false);
+  expect(technical.textContent).toContain('GTFS Shape ID');
+  expect(technical.textContent).toContain('shape-a');
+
+  technical.open = true;
+  fixture.detectChanges();
+  expect(query('ot-gtfs-pattern-map')).toBe(map);
+  expect(query('[aria-labelledby="studio-stops-title"]')).toBe(stops);
+  expect(stops.querySelectorAll('.stop-row')).toHaveLength(2);
 });
 
 test('distingue linha cadastrada sem GTFS, indisponibilidade e código incompatível', () => {
@@ -806,6 +826,7 @@ test('salva pendente via 201 com direção zero e mantém painel, pattern, mapa 
 
 test.each([false, true])('usa a disponibilidade retornada em associação confirmada HTTP 200 (%s)', (available) => {
   openMapping();
+  expect(query('ot-pattern-review').textContent).not.toContain('Revogar aprovação');
   setConfirmMode();
   setMappingReason(mappingReason);
   acknowledgeMapping();
@@ -889,4 +910,385 @@ test.each([
   expect(query<HTMLSelectElement>('#mapping-line').value).toBe('12');
   expect(query<HTMLTextAreaElement>('#mapping-reason').value).toBe(mappingReason);
   http.expectNone(mappingUrl);
+});
+
+const approvalsUrl = '/api/v1/admin/gtfs/operational-mapping-approvals';
+const derivedApprovalIdentity = {
+  operational_line_id: 11, feed_version_id: 2, route_id: 30, pattern_id: 8, gtfs_direction_id: null,
+};
+const approvalEvidenceReference = 'Vistoria operacional 2026/417, registro de paradas';
+const derivedMapping = {
+  ...catalog.mappings[0], id: 61, line_id: 11, feed_version_id: 2, route_id: 30, pattern_id: 8,
+  gtfs_direction_id: null, valid_from: '2026-01-01T00:00:00Z',
+};
+
+function approvalState(revision: number, decision: OperationalApprovalState['decision'], available = false): OperationalApprovalState {
+  return {
+    mapping_id: derivedMapping.id, revision, decision, operationally_available: available,
+    publication_status: 'inactive', valid_from: decision === 'approved' ? derivedMapping.valid_from : null,
+    valid_until: null,
+  };
+}
+
+function openDerivedApproval(mappings: PatternMapping[] = editableCatalog.mappings): void {
+  search(code);
+  http.expectOne(url).flush({ data: { ...editableCatalog, mappings } });
+  fixture.detectChanges();
+  changeSelect('#gtfs-pattern', 'derived:2:11:3.1');
+  const stops = editablePattern.stops.map(({ sequence, ...stop }) => ({ ...stop, pattern_sequence: sequence }));
+  http.expectOne('/api/v1/gtfs/preview/feeds/2/lines/11/derived-patterns/3.1').flush({ data: {
+    preview_only: true, operational_line_id: 11,
+    patterns: [{ ...editablePattern, ...derivedApprovalIdentity, derived_pattern_code: '3.1',
+      gtfs_route_id: 'derived-route', stops, origin: stops[0], destination: stops.at(-1) }],
+  } });
+  fixture.detectChanges();
+  clickButton('Conferir aprovação operacional');
+  changeSelect('#mapping-line', '11');
+  query<HTMLInputElement>('ot-pattern-review .review-toggle input').click();
+  fixture.detectChanges();
+}
+
+function setApprovalEvidence(value: string): void {
+  const field = query<HTMLTextAreaElement>('#approval-evidence');
+  field.value = value;
+  field.dispatchEvent(new Event('input'));
+  fixture.detectChanges();
+}
+
+test('aprova derivado pela identidade completa e mostra elegibilidade com publicação inativa', () => {
+  openDerivedApproval([
+    { ...derivedMapping, id: 62, gtfs_direction_id: 0 },
+    { ...derivedMapping, id: 63, route_id: 31 },
+    { ...derivedMapping, id: 64, line_id: 12 },
+    { ...derivedMapping, id: 65, feed_version_id: 1 },
+    { ...derivedMapping, id: 66, pattern_id: 9 },
+  ]);
+  http.expectNone((request) => request.url.startsWith(approvalsUrl));
+  expect(root.querySelector('input[name="mapping-mode"]')).toBeNull();
+  expect(Array.from(query<HTMLSelectElement>('#mapping-line').options, (option) => option.value)).toEqual(['', '11']);
+  setMappingReason('  ' + mappingReason + '  ');
+  setApprovalEvidence('  ' + approvalEvidenceReference + '  ');
+  acknowledgeMapping();
+  clickButton('Aprovar operação');
+  http.expectNone(mappingUrl);
+  const request = http.expectOne(approvalsUrl);
+  expect(request.request.method).toBe('POST');
+  expect(request.request.body).toEqual({ ...derivedApprovalIdentity, expected_revision: 0,
+    reason: mappingReason, evidence_reference: approvalEvidenceReference });
+  request.flush({ data: { ...approvalState(1, 'approved', true), actor_reference: '2',
+    reason: mappingReason, evidence_reference: approvalEvidenceReference, recorded_at: derivedMapping.valid_from,
+  } }, { status: 201, statusText: 'Created' });
+  http.expectOne(url).flush({ data: { ...editableCatalog, mappings: [derivedMapping] } });
+  fixture.detectChanges();
+  const panel = query('ot-pattern-review');
+  expect(panel.textContent).toContain('Revisão 1 · Mapping #61');
+  expect(panel.textContent).toContain('Elegibilidade operacionalElegível');
+  expect(panel.textContent).toContain('Publicação do feedInativa');
+  expect(panel.querySelector('a')?.href).toContain('/lines/11');
+  expect(button('Aprovar operação').disabled).toBe(true);
+  expect(query('section[aria-labelledby="operational-lines"]').textContent).toContain('#61 · Confirmado');
+});
+
+test('exige justificativa, evidência válida e confirmação da versão editada', () => {
+  openDerivedApproval();
+  setMappingReason('   ');
+  setApprovalEvidence(approvalEvidenceReference);
+  acknowledgeMapping();
+  expect(button('Aprovar operação').disabled).toBe(true);
+  setMappingReason(mappingReason);
+  for (const evidence of ['   ', 'x'.repeat(2001), 'referência\0inválida']) {
+    setApprovalEvidence(evidence);
+    acknowledgeMapping();
+    expect(button('Aprovar operação').disabled).toBe(true);
+  }
+  setApprovalEvidence(approvalEvidenceReference);
+  expect(button('Aprovar operação').disabled).toBe(true);
+  http.expectNone(approvalsUrl);
+});
+
+test('consulta a decisão anterior mesmo quando o mapping saiu da vigência e bloqueia escrita se a leitura falhar', () => {
+  const mappings = [{ ...derivedMapping, valid_until: '2020-01-01T00:00:00Z' }];
+  openDerivedApproval(mappings);
+  const request = http.expectOne(approvalsUrl + '/61');
+  expect(request.request.method).toBe('GET');
+  setMappingReason(mappingReason);
+  setApprovalEvidence(approvalEvidenceReference);
+  expect(button('Aprovar operação').disabled).toBe(true);
+  request.flush({}, { status: 503, statusText: 'Unavailable' });
+  fixture.detectChanges();
+  expect(query('.mapping-error').textContent).toContain('Não foi possível consultar a revisão operacional');
+  expect(button('Aprovar operação').disabled).toBe(true);
+  http.expectNone(approvalsUrl);
+
+  clickButton('Atualizar revisão operacional');
+  http.expectOne(url).flush({ data: { ...editableCatalog, mappings } });
+  http.expectOne(approvalsUrl + '/61').flush({ data: approvalState(2, 'revoked') });
+  fixture.detectChanges();
+  acknowledgeMapping();
+  clickButton('Aprovar operação');
+  const approval = http.expectOne(approvalsUrl);
+  expect(approval.request.body.expected_revision).toBe(2);
+  approval.flush({ error: 'mapping_requires_review', existing_mapping_ids: [61] },
+    { status: 409, statusText: 'Conflict' });
+  fixture.detectChanges();
+  expect(query('.mapping-error').textContent).toContain('exige revisão');
+  expect(query('.mapping-conflict').textContent).toContain('#61');
+  expect(button('Aprovar operação').disabled).toBe(true);
+});
+
+test('recarrega catálogo e revisão após conflito, preserva evidência e exige nova confirmação', () => {
+  openDerivedApproval();
+  setMappingReason(mappingReason);
+  setApprovalEvidence(approvalEvidenceReference);
+  acknowledgeMapping();
+  clickButton('Aprovar operação');
+  http.expectOne(approvalsUrl).flush({ error: 'operational_approval_revision_conflict', current_revision: 2 },
+    { status: 409, statusText: 'Conflict' });
+  fixture.detectChanges();
+  expect(button('Aprovar operação').disabled).toBe(true);
+  http.expectOne(url).flush({ data: { ...editableCatalog, mappings: [derivedMapping] } });
+  http.expectOne(approvalsUrl + '/61').flush({ data: approvalState(2, 'revoked') });
+  fixture.detectChanges();
+  expect(query('ot-pattern-review').textContent).toContain('Revisão 2 · Mapping #61');
+  expect(query('.mapping-error').textContent).toContain('confirme novamente');
+  expect(query<HTMLTextAreaElement>('#approval-evidence').value).toBe(approvalEvidenceReference);
+  expect(query<HTMLInputElement>('#mapping-ack').checked).toBe(false);
+  expect(button('Aprovar operação').disabled).toBe(true);
+  http.expectNone(approvalsUrl);
+  acknowledgeMapping();
+  clickButton('Aprovar operação');
+  const request = http.expectOne(approvalsUrl);
+  expect(request.request.body.expected_revision).toBe(2);
+  request.flush({ error: 'incompatible_pattern_derivation' }, { status: 422, statusText: 'Unprocessable Content' });
+  fixture.detectChanges();
+  expect(query('.mapping-error').textContent).toContain('derivação é incompatível');
+});
+
+test('mantém a aprovação bloqueada se a revisão em conflito não puder ser localizada', () => {
+  openDerivedApproval();
+  setMappingReason(mappingReason);
+  setApprovalEvidence(approvalEvidenceReference);
+  acknowledgeMapping();
+  clickButton('Aprovar operação');
+  http.expectOne(approvalsUrl).flush({ error: 'operational_approval_revision_conflict', current_revision: 1 },
+    { status: 409, statusText: 'Conflict' });
+  http.expectOne(url).flush({ data: editableCatalog });
+  fixture.detectChanges();
+
+  expect(query('ot-pattern-review').textContent).toContain('Não foi possível consultar a revisão operacional');
+  expect(button('Aprovar operação').disabled).toBe(true);
+  http.expectNone((request) => request.url.startsWith(approvalsUrl));
+});
+
+test.each([
+  ['operational_approval_conflict', 409, 'conflita com vínculos operacionais'],
+  ['feed_not_operationally_eligible', 422, 'feed não está elegível para operação'],
+] as const)('exibe %s sem substituição ou reenvio automático', (error, status, message) => {
+  openDerivedApproval([derivedMapping]);
+  http.expectOne(approvalsUrl + '/61').flush({ data: approvalState(0, null) });
+  fixture.detectChanges();
+  setMappingReason(mappingReason);
+  setApprovalEvidence(approvalEvidenceReference);
+  acknowledgeMapping();
+  clickButton('Aprovar operação');
+  const request = http.expectOne(approvalsUrl);
+  expect(request.request.body.expected_revision).toBe(0);
+  request.flush({ error, existing_mapping_ids: [20] }, { status, statusText: 'Approval rejected' });
+  fixture.detectChanges();
+  expect(query('.mapping-error').textContent).toContain(message);
+  expect(root.querySelector('#mapping-replace')).toBeNull();
+  expect(button('Aprovar operação').disabled).toBe(true);
+  http.expectNone(approvalsUrl);
+  http.expectNone(mappingUrl);
+});
+
+const revocationUrl = approvalsUrl + '/61/revoke';
+const revocationReason = 'Vistoria posterior identificou alteração no itinerário';
+const revocationEvidence = 'Relatório de campo 2026/419';
+
+function openDerivedMappingWithDecision(state: OperationalApprovalState): void {
+  openDerivedApproval([derivedMapping]);
+  http.expectOne(approvalsUrl + '/61').flush({ data: state });
+  fixture.detectChanges();
+}
+
+function decisionResponse(state: OperationalApprovalState, reason: string, evidenceReference: string) {
+  return { ...state, actor_reference: '2', reason, evidence_reference: evidenceReference,
+    recorded_at: '2026-02-01T12:00:00Z' };
+}
+
+test.each([
+  ['sem decisão anterior', approvalState(0, null)],
+  ['revogada', approvalState(2, 'revoked')],
+  ['expirada', { ...approvalState(1, 'approved'), valid_from: '2020-01-01T00:00:00Z', valid_until: '2020-02-01T00:00:00Z' }],
+  ['com início futuro', { ...approvalState(1, 'approved'), valid_from: '2100-01-01T00:00:00Z' }],
+] as const)('oculta revogação para decisão %s', (_description, state) => {
+  openDerivedMappingWithDecision(state);
+  expect(query('ot-pattern-review').textContent).not.toContain('Revogar aprovação');
+  http.expectNone(revocationUrl);
+});
+
+test('exige dados e confirmação próprios para revogar e limpa o formulário ao cancelar', () => {
+  openDerivedMappingWithDecision({ ...approvalState(1, 'approved'), valid_from: '2020-01-01T00:00:00Z' });
+  setMappingReason(mappingReason);
+  setApprovalEvidence(approvalEvidenceReference);
+  acknowledgeMapping();
+  clickButton('Revogar aprovação');
+  expect(query<HTMLInputElement>('#mapping-ack').checked).toBe(false);
+  expect(query<HTMLTextAreaElement>('#mapping-reason').value).toBe('');
+  expect(query<HTMLTextAreaElement>('#approval-evidence').value).toBe('');
+
+  setMappingReason(revocationReason);
+  setApprovalEvidence('   ');
+  acknowledgeMapping();
+  expect(button('Confirmar revogação').disabled).toBe(true);
+  setMappingReason('   ');
+  setApprovalEvidence(revocationEvidence);
+  acknowledgeMapping();
+  expect(button('Confirmar revogação').disabled).toBe(true);
+  setMappingReason(revocationReason);
+  expect(button('Confirmar revogação').disabled).toBe(true);
+  acknowledgeMapping();
+  expect(button('Confirmar revogação').disabled).toBe(false);
+  setApprovalEvidence(revocationEvidence + ' corrigido');
+  expect(button('Confirmar revogação').disabled).toBe(true);
+  clickButton('Cancelar revogação');
+  expect(query<HTMLTextAreaElement>('#mapping-reason').value).toBe('');
+  expect(query<HTMLTextAreaElement>('#approval-evidence').value).toBe('');
+  expect(button('Aprovar operação').disabled).toBe(true);
+  http.expectNone(revocationUrl);
+  http.expectNone(approvalsUrl);
+});
+
+test('revoga uma vez, preserva associação e publicação e permite reaprovar o mesmo mapping', () => {
+  const approved: OperationalApprovalState = { ...approvalState(4, 'approved', true), valid_from: '2020-01-01T00:00:00Z', publication_status: 'active' };
+  openDerivedMappingWithDecision(approved);
+  const panel = query('ot-pattern-review');
+  expect(panel.querySelector('a')?.href).toContain('/lines/11');
+  clickButton('Revogar aprovação');
+  http.expectNone(revocationUrl);
+  setMappingReason('  ' + revocationReason + '  ');
+  setApprovalEvidence('  ' + revocationEvidence + '  ');
+  acknowledgeMapping();
+  clickButton('Confirmar revogação');
+  query('.mapping-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  const request = http.expectOne(revocationUrl);
+  expect(request.request.method).toBe('POST');
+  expect(request.request.body).toEqual({ expected_revision: 4, reason: revocationReason, evidence_reference: revocationEvidence });
+  expect(button('Registrando revogação…').disabled).toBe(true);
+  http.expectNone(approvalsUrl);
+  http.expectNone(mappingUrl);
+  const revoked: OperationalApprovalState = { ...approvalState(5, 'revoked'), publication_status: 'active' };
+  request.flush({ data: decisionResponse(revoked, revocationReason, revocationEvidence) });
+  http.expectOne(url).flush({ data: { ...editableCatalog, mappings: [derivedMapping] } });
+  fixture.detectChanges();
+  expect(query('ot-pattern-review')).toBe(panel);
+  expect(panel.textContent).toContain('Revogado');
+  expect(panel.textContent).toContain('Revisão 5 · Mapping #61');
+  expect(panel.textContent).toContain('#61 · Confirmado');
+  expect(panel.textContent).toContain('Elegibilidade operacionalNão elegível');
+  expect(panel.textContent).toContain('Publicação do feedAtiva');
+  expect(panel.querySelector('a')).toBeNull();
+  expect(panel.textContent).not.toContain('Revogar aprovação');
+  expect(button('Aprovar operação').disabled).toBe(true);
+
+  setMappingReason(mappingReason);
+  setApprovalEvidence(approvalEvidenceReference);
+  acknowledgeMapping();
+  clickButton('Aprovar operação');
+  const approval = http.expectOne(approvalsUrl);
+  expect(approval.request.body).toEqual({ ...derivedApprovalIdentity, expected_revision: 5,
+    reason: mappingReason, evidence_reference: approvalEvidenceReference });
+  approval.flush({ data: decisionResponse({ ...approved, revision: 6 }, mappingReason, approvalEvidenceReference) },
+    { status: 201, statusText: 'Created' });
+  http.expectOne(url).flush({ data: { ...editableCatalog, mappings: [derivedMapping] } });
+  fixture.detectChanges();
+  expect(panel.textContent).toContain('Revisão 6 · Mapping #61');
+  expect(panel.textContent).toContain('Elegibilidade operacionalElegível');
+  expect(button('Revogar aprovação').disabled).toBe(false);
+});
+
+test.each(['approved', 'revoked'] as const)('após conflito de revogação, reavalia a decisão vigente %s sem reenvio', (decision) => {
+  const approved = { ...approvalState(1, 'approved', true), valid_from: '2020-01-01T00:00:00Z' };
+  openDerivedMappingWithDecision(approved);
+  clickButton('Revogar aprovação');
+  setMappingReason(revocationReason);
+  setApprovalEvidence(revocationEvidence);
+  acknowledgeMapping();
+  clickButton('Confirmar revogação');
+  http.expectOne(revocationUrl).flush({ error: 'operational_approval_revision_conflict', current_revision: 2 },
+    { status: 409, statusText: 'Conflict' });
+  fixture.detectChanges();
+  expect(button('Confirmar revogação').disabled).toBe(true);
+  http.expectOne(url).flush({ data: { ...editableCatalog, mappings: [derivedMapping] } });
+  const updated = decision === 'approved' ? { ...approved, revision: 2 } : approvalState(2, decision);
+  http.expectOne(approvalsUrl + '/61').flush({ data: updated });
+  fixture.detectChanges();
+  expect(query('ot-pattern-review').textContent).toContain('Revisão 2 · Mapping #61');
+  expect(query<HTMLTextAreaElement>('#approval-evidence').value).toBe(revocationEvidence);
+  expect(query<HTMLInputElement>('#mapping-ack').checked).toBe(false);
+  expect(button('Confirmar revogação').disabled).toBe(true);
+  http.expectNone(revocationUrl);
+  http.expectNone(approvalsUrl);
+
+  if (decision === 'approved') {
+    acknowledgeMapping();
+    clickButton('Confirmar revogação');
+    const request = http.expectOne(revocationUrl);
+    expect(request.request.body).toEqual({ expected_revision: 2, reason: revocationReason, evidence_reference: revocationEvidence });
+    request.flush({ data: decisionResponse(approvalState(3, 'revoked'), revocationReason, revocationEvidence) });
+    http.expectOne(url).flush({}, { status: 503, statusText: 'Unavailable' });
+    fixture.detectChanges();
+    expect(query('ot-pattern-review').textContent).toContain('Revisão 3 · Mapping #61');
+    expect(query('.studio-error').textContent).toContain('Revogação registrada. A atualização do catálogo falhou');
+  } else {
+    expect(query<HTMLInputElement>('#mapping-ack').disabled).toBe(true);
+    query('.mapping-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    clickButton('Cancelar revogação');
+    expect(button('Aprovar operação').disabled).toBe(true);
+    expect(query<HTMLTextAreaElement>('#approval-evidence').value).toBe('');
+    http.expectNone(revocationUrl);
+    http.expectNone(approvalsUrl);
+  }
+});
+
+test('não reaproveita autorização de revogação se a atualização retornar outro mapping', () => {
+  const approved = { ...approvalState(1, 'approved', true), valid_from: '2020-01-01T00:00:00Z' };
+  openDerivedMappingWithDecision(approved);
+  clickButton('Revogar aprovação');
+  setMappingReason(revocationReason);
+  setApprovalEvidence(revocationEvidence);
+  acknowledgeMapping();
+  clickButton('Atualizar revisão operacional');
+  http.expectOne(url).flush({ data: { ...editableCatalog, mappings: [{ ...derivedMapping, id: 78 }] } });
+  http.expectOne(approvalsUrl + '/78').flush({ data: { ...approved, mapping_id: 78 } });
+  fixture.detectChanges();
+  expect(query('ot-pattern-review').textContent).toContain('Revisão 1 · Mapping #78');
+  expect(button('Confirmar revogação').disabled).toBe(true);
+  expect(query<HTMLInputElement>('#mapping-ack').disabled).toBe(true);
+  query('.mapping-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  http.expectNone((request) => request.method === 'POST' && request.url.startsWith(approvalsUrl));
+});
+
+test('bloqueia o envio quando a aprovação expira com o formulário de revogação aberto', () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date('2026-02-01T12:00:00Z'));
+    openDerivedMappingWithDecision({ ...approvalState(1, 'approved', true), valid_until: '2026-02-01T12:00:01Z' });
+    clickButton('Revogar aprovação');
+    setMappingReason(revocationReason);
+    setApprovalEvidence(revocationEvidence);
+    acknowledgeMapping();
+    expect(button('Confirmar revogação').disabled).toBe(false);
+    vi.advanceTimersByTime(1000);
+    fixture.detectChanges();
+    expect(query('ot-pattern-review').textContent).toContain('fora da vigência');
+    expect(query('ot-pattern-review').textContent).toContain('Elegibilidade operacionalNão elegível');
+    expect(query('ot-pattern-review').querySelector('a')).toBeNull();
+    expect(button('Confirmar revogação').disabled).toBe(true);
+    query('.mapping-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    http.expectNone(revocationUrl);
+  } finally {
+    vi.useRealTimers();
+  }
 });
