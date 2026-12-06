@@ -13,6 +13,49 @@ class JourneyPatternRepository
         AND (m.valid_from IS NULL OR m.valid_from<=CURRENT_TIMESTAMP)
         AND (m.valid_until IS NULL OR m.valid_until>CURRENT_TIMESTAMP)";
 
+    public function officialForLine(int $lineId): array
+    {
+        $rows = DB::select('SELECT * FROM gtfs.operational_journey_patterns
+            WHERE line_id=? ORDER BY feed_version_id,route_id,pattern_id', [$lineId]);
+        $patterns = $this->formatPatterns($rows, false, true);
+        foreach ($rows as $index => $row) {
+            if ($row->derived_pattern_code !== null) {
+                $patterns[$index] += $this->derivationMetadata($row);
+            }
+        }
+
+        return $patterns;
+    }
+
+    public function forStopProgress(int $lineId): array
+    {
+        // Evaluate the previously used published reference and eligibility in one snapshot.
+        $rows = DB::select("WITH published AS (
+            SELECT m.id FROM gtfs.active_journey_patterns p
+            JOIN public.line_route_mappings m ON ".self::CONFIRMED_MAPPING."
+            WHERE m.line_id=?
+        )
+        SELECT e.mapping_id,e.feed_version_id,e.pattern_id,e.gtfs_direction_id,e.mapping_status,
+            (SELECT count(*) FROM published) AS published_count,
+            EXISTS(SELECT 1 FROM published p WHERE p.id=e.mapping_id) AS was_published
+        FROM gtfs.operational_journey_pattern_mappings e WHERE e.line_id=?", [$lineId, $lineId]);
+
+        if ($rows && (int) $rows[0]->published_count === 1) {
+            // Preserve the unique incumbent. A different eligible mapping cannot replace it.
+            $rows = array_filter($rows, fn ($row) => $row->was_published);
+        }
+
+        return array_values(array_map(fn ($row) => [
+            'mapping_id' => (int) $row->mapping_id,
+            'feed_version_id' => (int) $row->feed_version_id,
+            'pattern_id' => (int) $row->pattern_id,
+            'gtfs_direction_id' => $row->gtfs_direction_id === null ? null : (int) $row->gtfs_direction_id,
+            'matching_status' => $row->mapping_status,
+            'operationally_eligible' => true,
+        ], $rows));
+    }
+
+    /** Published-only lookup used for legacy comparison. */
     public function forLine(int $lineId): array
     {
         // Active views enforce publication even for a restricted mobility_app role.
@@ -110,7 +153,12 @@ class JourneyPatternRepository
 
         // Cumulative snapshots assign new internal IDs to equivalent patterns and stops.
         // Keep the newest equivalent result while retaining genuinely competing partitions.
-        $rows = DB::select("SELECT DISTINCT ON (signature) d.* FROM (
+        $mappingStatus = $parentSelection ? ', EXISTS (
+            SELECT 1 FROM gtfs.operational_journey_pattern_mappings m
+            WHERE (m.line_id,m.feed_version_id,m.route_id,m.pattern_id)=(d.line_id,d.feed_version_id,d.route_id,d.pattern_id)
+              AND m.gtfs_direction_id IS NOT DISTINCT FROM d.gtfs_direction_id
+        ) AS mapping_confirmed' : '';
+        $rows = DB::select("SELECT DISTINCT ON (signature) d.*{$mappingStatus} FROM (
             SELECT p.*, jsonb_build_array(p.source_feed_version_id,p.parent_pattern_id,p.derived_pattern_code,
                 p.gtfs_route_id,p.gtfs_direction_id,p.geojson,p.length_m,
                 (SELECT jsonb_agg(o.stop - 'id' ORDER BY o.n)
@@ -151,13 +199,9 @@ class JourneyPatternRepository
     public function derivedPreview(int $feedId, int $lineId, string $code): ?array
     {
         $rows = DB::select("SELECT p.*, EXISTS (
-            SELECT 1 FROM public.line_route_mappings m
-            JOIN ingest.feed_publications pub ON pub.active_feed_version_id=m.feed_version_id
-            WHERE m.line_id=p.line_id AND m.feed_version_id=p.feed_version_id
-              AND m.route_id=p.route_id AND m.pattern_id=p.pattern_id
+            SELECT 1 FROM gtfs.operational_journey_pattern_mappings m
+            WHERE (m.line_id,m.feed_version_id,m.route_id,m.pattern_id)=(p.line_id,p.feed_version_id,p.route_id,p.pattern_id)
               AND m.gtfs_direction_id IS NOT DISTINCT FROM p.gtfs_direction_id
-              AND m.status='confirmed' AND (m.valid_from IS NULL OR m.valid_from<=CURRENT_TIMESTAMP)
-              AND (m.valid_until IS NULL OR m.valid_until>CURRENT_TIMESTAMP)
         ) AS mapping_confirmed FROM gtfs.derived_pattern_preview p
         WHERE p.feed_version_id=? AND p.line_id=? AND p.derived_pattern_code=?", [$feedId, $lineId, $code]);
         if (!$rows) {
@@ -198,8 +242,9 @@ class JourneyPatternRepository
         $sourceId = $useActiveViews ? 'pub.feed_source_id' : 'v.feed_source_id';
         $mappingStatus = '';
         if ($mappingLineId !== null) {
-            $mappingStatus = ', EXISTS (SELECT 1 FROM public.line_route_mappings m
-                WHERE m.line_id=? AND '.self::CONFIRMED_MAPPING.') AS mapping_confirmed';
+            $mappingStatus = ', EXISTS (SELECT 1 FROM gtfs.operational_journey_pattern_mappings m
+                WHERE m.line_id=? AND (m.feed_version_id,m.route_id,m.pattern_id)=(p.feed_version_id,p.route_id,p.id)
+                  AND m.gtfs_direction_id IS NOT DISTINCT FROM p.gtfs_direction_id) AS mapping_confirmed';
             array_unshift($bindings, $mappingLineId);
         }
 
@@ -257,7 +302,7 @@ class JourneyPatternRepository
                 'source' => 'gtfs',
                 'feed_source_id' => (int) $row->feed_source_id,
                 'feed_version_id' => (int) $row->feed_version_id,
-                'publication_status' => $useActiveViews ? 'active' : 'preview',
+                'publication_status' => $row->publication_status ?? ($useActiveViews ? 'active' : 'preview'),
                 'matching_status' => ($row->mapping_confirmed ?? $official) ? 'confirmed' : 'unverified',
                 'official' => $official,
                 'stops' => $stops,

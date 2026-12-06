@@ -6,7 +6,7 @@ export type PatternMapping = GtfsCatalog['mappings'][number];
 type PatternRef = Pick<GtfsPattern, 'feed_version_id' | 'pattern_id'>;
 type PatternIdentity = Pick<GtfsPattern, 'feed_version_id' | 'pattern_id' | 'route_id' | 'gtfs_direction_id'>;
 
-export function isCurrentMapping(mapping: PatternMapping, now: number): boolean {
+export function isCurrentMapping(mapping: Pick<PatternMapping, 'valid_from' | 'valid_until'>, now: number): boolean {
   return (mapping.valid_from === null || Date.parse(mapping.valid_from) <= now)
     && (mapping.valid_until === null || Date.parse(mapping.valid_until) > now);
 }
@@ -86,4 +86,56 @@ export type MappingResult = z.infer<typeof mappingResultSchema>;
 export const mappingConflictSchema = z.object({
   error: z.string(),
   existing_mapping_ids: z.array(positiveId).optional(),
+  current_revision: z.int().nonnegative().optional(),
 });
+
+export const approvalEvidenceLimit = 2000;
+export const approvalEvidence = z.string().trim().min(1).refine((value) =>
+  Array.from(value).length <= approvalEvidenceLimit && !value.includes('\0'),
+);
+
+const dateTime = z.iso.datetime({ offset: true });
+const revision = z.int().nonnegative();
+const decision = z.enum(['approved', 'revoked']);
+
+export const operationalDecisionRequestSchema = z.strictObject({
+  expected_revision: revision,
+  reason: mappingReason,
+  evidence_reference: approvalEvidence,
+});
+
+export const operationalApprovalRequestSchema = operationalDecisionRequestSchema.extend({
+  ...identity,
+  gtfs_direction_id: direction.optional(),
+  valid_until: dateTime.nullable().optional(),
+});
+
+export type OperationalDecisionRequest = z.input<typeof operationalDecisionRequestSchema>;
+export type OperationalApprovalRequest = z.input<typeof operationalApprovalRequestSchema>;
+
+const operationalMappingStateSchema = z.object({
+  mapping_id: positiveId,
+  revision,
+  decision: decision.nullable(),
+  valid_from: dateTime.nullable(),
+  valid_until: dateTime.nullable(),
+  publication_status: z.enum(['active', 'inactive']),
+  operationally_available: z.boolean(),
+});
+
+export const operationalApprovalStateSchema = operationalMappingStateSchema.refine((state) =>
+  state.revision === 0 ? state.decision === null : state.decision !== null,
+);
+
+export type OperationalApprovalState = z.infer<typeof operationalApprovalStateSchema>;
+
+const operationalDecisionResultSchema = operationalMappingStateSchema.extend({
+  revision: positiveId,
+  actor_reference: z.string(),
+  reason: z.string(),
+  evidence_reference: z.string(),
+  recorded_at: dateTime,
+});
+
+export const operationalApprovalResultSchema = operationalDecisionResultSchema.extend({ decision: z.literal('approved') });
+export const operationalRevocationResultSchema = operationalDecisionResultSchema.extend({ decision: z.literal('revoked') });

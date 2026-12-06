@@ -5,8 +5,13 @@ import * as z from 'zod';
 import { gtfsDerivedPreviewBase, gtfsStudioBase, LARAVEL_API_BASE } from '../../core/api.config';
 
 import { catalogSchema, derivedCode, derivedPreviewSchema, lineStringSchema, routeCode, semanticLineSchema } from './gtfs-catalog';
-import { mappingRequestSchema, mappingResultSchema, type MappingRequest } from './pattern-mapping';
+import {
+  mappingRequestSchema, mappingResultSchema, operationalApprovalRequestSchema, operationalApprovalResultSchema,
+  operationalApprovalStateSchema, operationalDecisionRequestSchema, operationalRevocationResultSchema,
+  type MappingRequest, type OperationalApprovalRequest, type OperationalDecisionRequest,
+} from './pattern-mapping';
 
+const approvalsPath = '/operational-mapping-approvals';
 const positiveId = z.int().positive();
 const nonnegative = z.int().nonnegative();
 const planHash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -98,6 +103,19 @@ export class GtfsStudioApi {
 
   saveMapping(input: MappingRequest) {
     return this.request('POST', '/line-route-mappings', mappingResultSchema, mappingRequestSchema.parse(input));
+  }
+
+  operationalApproval(id: number) {
+    return this.request('GET', approvalsPath + '/' + positiveId.parse(id), operationalApprovalStateSchema);
+  }
+
+  approveOperationalMapping(input: OperationalApprovalRequest) {
+    return this.request('POST', approvalsPath, operationalApprovalResultSchema, operationalApprovalRequestSchema.parse(input));
+  }
+
+  revokeOperationalMapping(id: number, input: OperationalDecisionRequest) {
+    return this.request('POST', approvalsPath + '/' + positiveId.parse(id) + '/revoke',
+      operationalRevocationResultSchema, operationalDecisionRequestSchema.parse(input));
   }
 
   history() {

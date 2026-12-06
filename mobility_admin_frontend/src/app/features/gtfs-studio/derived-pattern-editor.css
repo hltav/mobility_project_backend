@@ -1,4 +1,4 @@
-.derived-editor { margin-top: 15px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.derived-editor { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .editor-heading, .editor-actions, .editor-bounds { display: flex; flex-wrap: wrap; gap: 8px; }
 .editor-heading { justify-content: space-between; align-items: flex-start; }
 h3, h4 { font-size: 14px; font-weight: 800; }

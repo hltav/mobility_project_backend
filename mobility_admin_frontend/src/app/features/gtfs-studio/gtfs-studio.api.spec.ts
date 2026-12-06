@@ -98,3 +98,47 @@ test('usa Sanctum no POST oficial e preserva o erro de autorização', async () 
   await expect(result).rejects.toMatchObject({ status: 403 });
   expect(reject).toHaveBeenCalledWith(testToken, 403);
 });
+
+const approvalsPath = '/api/v1/admin/gtfs/operational-mapping-approvals';
+
+test('consulta o mapping com Sanctum e valida o contrato de revisão zero', async () => {
+  const api = TestBed.inject(GtfsStudioApi);
+  const http = TestBed.inject(HttpTestingController);
+  const state = { mapping_id: 27, revision: 0, decision: null, valid_from: null, valid_until: null,
+    publication_status: 'inactive', operationally_available: false };
+  const result = firstValueFrom(api.operationalApproval(27));
+  const request = http.expectOne(approvalsPath + '/27');
+  expect(request.request.method).toBe('GET');
+  expect(request.request.headers.get('Authorization')).toBe('Bearer ' + testToken);
+  request.flush({ data: state });
+  await expect(result).resolves.toEqual(state);
+
+  const invalid = firstValueFrom(api.operationalApproval(27));
+  http.expectOne(approvalsPath + '/27').flush({ data: { ...state, decision: 'approved' } });
+  await expect(invalid).rejects.toThrow();
+});
+
+test('expõe revogação autenticada com revisão, justificativa e evidência', async () => {
+  const api = TestBed.inject(GtfsStudioApi);
+  const payload = { expected_revision: 1, reason: 'Vistoria invalidada', evidence_reference: 'Relatório 27' };
+  const result = firstValueFrom(api.revokeOperationalMapping(27, payload));
+  const request = TestBed.inject(HttpTestingController).expectOne(approvalsPath + '/27/revoke');
+  expect(request.request.method).toBe('POST');
+  expect(request.request.headers.get('Authorization')).toBe('Bearer ' + testToken);
+  expect(request.request.body).toEqual(payload);
+  const decision = { mapping_id: 27, revision: 2, decision: 'revoked', valid_from: null, valid_until: null,
+    publication_status: 'inactive', operationally_available: false, actor_reference: '17',
+    reason: payload.reason, evidence_reference: payload.evidence_reference, recorded_at: '2026-11-28T12:00:00Z' };
+  request.flush({ data: decision });
+  await expect(result).resolves.toEqual(decision);
+});
+
+test('rejeita atribuição de autoria no cliente antes de enviar decisão operacional', () => {
+  const api = TestBed.inject(GtfsStudioApi);
+  const payload = { expected_revision: 0, reason: 'Conferida', evidence_reference: 'Relatório 27' };
+  const approval = { ...payload, operational_line_id: 11, feed_version_id: 2, route_id: 30, pattern_id: 8, actor: '17' };
+  const revocation = { ...payload, actor_reference: '17' };
+  expect(() => api.approveOperationalMapping(approval)).toThrow();
+  expect(() => api.revokeOperationalMapping(27, revocation)).toThrow();
+  TestBed.inject(HttpTestingController).expectNone((request) => request.url.startsWith(approvalsPath));
+});

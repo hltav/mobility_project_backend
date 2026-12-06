@@ -67,9 +67,10 @@ type mappingResult struct {
 }
 
 type mappingProblem struct {
-	status int
-	code   string
-	ids    []int64
+	status   int
+	code     string
+	ids      []int64
+	revision *int64
 }
 
 func (e *mappingProblem) Error() string { return e.code }
@@ -88,10 +89,8 @@ func (s *Service) storeMapping(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Reason = strings.TrimSpace(in.Reason)
-	actor, actorErr := strconv.ParseInt(in.Actor, 10, 64)
 	if in.Line <= 0 || in.Feed <= 0 || in.Route <= 0 || in.Pattern <= 0 || in.Confirm == nil ||
-		actorErr != nil || actor <= 0 || in.Reason == "" || !utf8.ValidString(in.Reason) ||
-		utf8.RuneCountInString(in.Reason) > 500 || strings.ContainsRune(in.Reason, 0) {
+		!validDecisionActor(in.Actor) || !validDecisionText(in.Reason, 500) {
 		respond(w, 422, map[string]any{"error": "invalid_mapping_request"})
 		return
 	}
@@ -101,16 +100,7 @@ func (s *Service) storeMapping(w http.ResponseWriter, r *http.Request) {
 	}
 	result, created, err := s.saveMapping(r.Context(), in)
 	if err != nil {
-		var problem *mappingProblem
-		if errors.As(err, &problem) {
-			body := map[string]any{"error": problem.code}
-			if len(problem.ids) > 0 {
-				body["existing_mapping_ids"] = problem.ids
-			}
-			respond(w, problem.status, body)
-		} else {
-			failure(w, err)
-		}
+		respondMappingProblem(w, err)
 		return
 	}
 	status := http.StatusOK
@@ -120,6 +110,31 @@ func (s *Service) storeMapping(w http.ResponseWriter, r *http.Request) {
 	respond(w, status, map[string]any{"data": result})
 }
 
+func validDecisionActor(value string) bool {
+	id, err := strconv.ParseInt(value, 10, 64)
+	return err == nil && id > 0
+}
+
+func validDecisionText(value string, limit int) bool {
+	return value != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= limit && !strings.ContainsRune(value, 0)
+}
+
+func respondMappingProblem(w http.ResponseWriter, err error) {
+	var problem *mappingProblem
+	if !errors.As(err, &problem) {
+		failure(w, err)
+		return
+	}
+	body := map[string]any{"error": problem.code}
+	if len(problem.ids) > 0 {
+		body["existing_mapping_ids"] = problem.ids
+	}
+	if problem.revision != nil {
+		body["current_revision"] = *problem.revision
+	}
+	respond(w, problem.status, body)
+}
+
 func (s *Service) saveMapping(ctx context.Context, in mappingInput) (mappingResult, bool, error) {
 	var result mappingResult
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
@@ -127,10 +142,7 @@ func (s *Service) saveMapping(ctx context.Context, in mappingInput) (mappingResu
 		return result, false, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "SET LOCAL lock_timeout = '5s'"); err != nil {
-		return result, false, err
-	}
-	if _, err = tx.ExecContext(ctx, "SELECT ingest.lock_gtfs_studio_mapping($1)", in.Line); err != nil {
+	if err = lockMapping(ctx, tx, in.Line); err != nil {
 		return result, false, err
 	}
 	var now time.Time
@@ -142,6 +154,9 @@ func (s *Service) saveMapping(ctx context.Context, in mappingInput) (mappingResu
 	if err != nil {
 		return result, false, err
 	}
+	if selection.derived && *in.Confirm {
+		return result, false, invalidMapping("operational_approval_required")
+	}
 	exact, err := findExactMapping(ctx, tx, in, selection.direction, now)
 	if err != nil {
 		return result, false, err
@@ -149,6 +164,15 @@ func (s *Service) saveMapping(ctx context.Context, in mappingInput) (mappingResu
 	conflicts, err := conflictingMappings(ctx, tx, in, selection.direction, now)
 	if err != nil {
 		return result, false, err
+	}
+	if in.Replace != nil {
+		activeApproval, err := hasEligibleOperationalApproval(ctx, tx, *in.Replace)
+		if err != nil {
+			return result, false, err
+		}
+		if activeApproval {
+			return result, false, mappingConflict("operational_approval_requires_revocation", *in.Replace)
+		}
 	}
 	id, created, err := persistMapping(ctx, tx, in, selection, exact, conflicts, now)
 	if err != nil {
@@ -159,9 +183,16 @@ func (s *Service) saveMapping(ctx context.Context, in mappingInput) (mappingResu
 		return result, false, err
 	}
 
+	available := row.Status == "confirmed" && row.effective && selection.active
+	if selection.derived && row.Status == "confirmed" {
+		available, err = hasEligibleOperationalApproval(ctx, tx, row.ID)
+		if err != nil {
+			return result, false, err
+		}
+	}
 	result = mappingResult{mappingRow: row, OperationalLineID: in.Line, FeedVersionID: in.Feed,
 		RouteID: in.Route, PatternID: in.Pattern, Direction: selection.direction,
-		OperationallyAvailable: row.Status == "confirmed" && row.effective && selection.active,
+		OperationallyAvailable: available,
 		Line:                   selection.lineIdentity.semantics(), ShapeID: selection.shape, IsDerived: selection.derived,
 		StopCount: selection.stopCount, Origin: selection.origin, Destination: selection.destination}
 	return result, created, tx.Commit()
@@ -376,7 +407,15 @@ const mappingConflictsSQL = `
 SELECT m.id FROM public.line_route_mappings m
 CROSS JOIN (SELECT $1::bigint AS feed_version_id,$2::bigint AS line_id,$3::bigint AS route_id,
  $4::bigint AS pattern_id,$5::smallint AS gtfs_direction_id) x
-WHERE (m.status='confirmed' AND (m.valid_until IS NULL OR m.valid_until>$6) AND ` + matching.ConfirmedMappingConflictSQL + `)
+WHERE (m.status='confirmed' AND (m.valid_until IS NULL OR m.valid_until>$6) AND (
+   ` + matching.ConfirmedMappingConflictSQL + `
+   OR (m.line_id=x.line_id AND EXISTS (
+    SELECT 1 FROM gtfs.operational_journey_pattern_mappings o
+    WHERE o.mapping_id=m.id AND o.eligibility_basis='approved_derivation'
+      AND (m.feed_version_id,m.route_id,m.pattern_id,m.gtfs_direction_id)
+          IS DISTINCT FROM (x.feed_version_id,x.route_id,x.pattern_id,x.gtfs_direction_id)
+   ))
+ ))
  OR (m.status='rejected' AND m.feed_version_id=x.feed_version_id AND m.line_id=x.line_id
      AND (m.pattern_id=x.pattern_id OR (m.pattern_id IS NULL AND m.route_id=x.route_id
           AND (m.gtfs_direction_id IS NULL OR m.gtfs_direction_id=x.gtfs_direction_id))))

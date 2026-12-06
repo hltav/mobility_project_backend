@@ -25,12 +25,15 @@ func New(ctx context.Context, db *sql.DB, sourceDir string) *Service {
 
 func (s *Service) Register(mux *http.ServeMux, authorize func(http.ResponseWriter, *http.Request) bool) {
 	routes := map[string]http.HandlerFunc{
-		"GET /admin/gtfs/routes/{code}":           s.catalog,
-		"POST /admin/gtfs/line-route-mappings":    s.storeMapping,
-		"POST /admin/gtfs/normalizations/preview": s.preview,
-		"POST /admin/gtfs/normalizations":         s.submit,
-		"GET /admin/gtfs/normalizations":          s.history,
-		"GET /admin/gtfs/normalizations/{id}":     s.history,
+		"GET /admin/gtfs/routes/{code}":                              s.catalog,
+		"POST /admin/gtfs/line-route-mappings":                       s.storeMapping,
+		"GET /admin/gtfs/operational-mapping-approvals/{id}":         s.showOperationalMappingApproval,
+		"POST /admin/gtfs/operational-mapping-approvals":             s.approveMapping,
+		"POST /admin/gtfs/operational-mapping-approvals/{id}/revoke": s.revokeMappingApproval,
+		"POST /admin/gtfs/normalizations/preview":                    s.preview,
+		"POST /admin/gtfs/normalizations":                            s.submit,
+		"GET /admin/gtfs/normalizations":                             s.history,
+		"GET /admin/gtfs/normalizations/{id}":                        s.history,
 	}
 	for route, handler := range routes {
 		mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {

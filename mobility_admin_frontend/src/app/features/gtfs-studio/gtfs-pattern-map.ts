@@ -21,14 +21,23 @@ const osmTiles = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 @Component({
   selector: 'ot-gtfs-pattern-map',
   template: `
+    <div class="gtfs-map-toolbar">
+      <label class="gtfs-map-style">
+        <span>Mapa</span>
+        <select #styleSelect aria-label="Estilo cartográfico" [value]="cartographicStyle()" (change)="setStyle(styleSelect.value)">
+          <option value="auto">Automático</option><option value="light">Claro</option><option value="dark">Escuro</option>
+        </select>
+      </label>
+    </div>
     <div #surface class="gtfs-map-surface" [class.gtfs-map-dark]="dark()" role="region" aria-label="Mapa do pattern selecionado"></div>
-    <label class="gtfs-map-style">
-      <span>Mapa</span>
-      <select #styleSelect aria-label="Estilo cartográfico" [value]="cartographicStyle()" (change)="setStyle(styleSelect.value)">
-        <option value="auto">Automático</option><option value="light">Claro</option><option value="dark">Escuro</option>
-      </select>
-    </label>
-    @if (tileFailed()) { <p class="gtfs-map-fallback" role="status">Falha ao carregar tiles. O traçado GTFS continua visível.</p> }
+    @if (!pattern().geometry || tileFailed()) {
+      <div class="gtfs-map-notes">
+        @if (!pattern().geometry) {
+          <p>O pattern não possui geometria válida. O mapa mostra as ocorrências com coordenadas disponíveis.</p>
+        }
+        @if (tileFailed()) { <p role="status">Falha ao carregar o mapa-base.</p> }
+      </div>
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -63,8 +72,9 @@ export class GtfsPatternMap {
     const destroy = inject(DestroyRef);
     afterNextRender(() => {
       const surface = this.surface().nativeElement;
-      this.map = L.map(surface, { maxZoom: 20, scrollWheelZoom: true })
+      const map = L.map(surface, { maxZoom: 20, scrollWheelZoom: true, trackResize: false })
         .setView([0, 0], 2);
+      this.map = map;
       const tiles = L.tileLayer(osmTiles, {
         attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
         maxNativeZoom: 19,
@@ -79,11 +89,11 @@ export class GtfsPatternMap {
       this.layer = L.featureGroup().addTo(this.map);
       this.vehicleLayer = L.layerGroup().addTo(this.map);
       this.map.on('zoomend', () => this.updateMarkers());
-      const resize = new ResizeObserver(() => this.map?.invalidateSize({ pan: false }));
+      const resize = new ResizeObserver(() => map.invalidateSize({ pan: true }));
       resize.observe(surface);
       destroy.onDestroy(() => {
         resize.disconnect();
-        this.map?.remove();
+        map.remove();
       });
       this.render(this.pattern());
       tiles.addTo(this.map);

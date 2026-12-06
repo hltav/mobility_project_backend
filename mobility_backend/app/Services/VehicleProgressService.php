@@ -67,16 +67,26 @@ class VehicleProgressService
             }
             $vehicles[$n] = $v;
         }
-        $ids = array_map(fn($p) => ['feed_version_id' => $p['feed_version_id'], 'pattern_id' => $p['pattern_id']], $patterns);
+        $ids = array_map(function ($pattern) use ($line, $preview) {
+            $identity = ['feed_version_id' => $pattern['feed_version_id'], 'pattern_id' => $pattern['pattern_id']];
+
+            return $preview ? $identity : $identity + ['mapping_id' => $pattern['mapping_id'], 'line_id' => (int) $line->id];
+        }, $patterns);
         foreach ($this->progress->project($ids, $observations, $preview) as $row) {
             $n = (int) $row['n'];
             $vehicles[$n] = array_merge($vehicles[$n], $this->interpret($row, $preview));
         }
         $vehicles = $this->withOfficialEta($line, $patterns, $vehicles, $preview);
 
+        $reason = match (true) {
+            $snapshot === null => 'vehicle_snapshot_unavailable',
+            !$patterns => 'no_eligible_pattern',
+            count($patterns) > 1 => 'multiple_confirmed_patterns',
+            default => null,
+        };
+
         return ['contract_version' => 1, 'mode' => $preview ? 'preview' : 'operational', 'source' => 'processor_snapshot',
-            'status' => $snapshot !== null && $patterns ? 'available' : 'unavailable',
-            'reason' => $snapshot === null ? 'vehicle_snapshot_unavailable' : (!$patterns ? 'no_eligible_pattern' : null),
+            'status' => $reason === null ? 'available' : 'unavailable', 'reason' => $reason,
             'vehicles' => array_values($vehicles)];
     }
 
@@ -86,7 +96,7 @@ class VehicleProgressService
         if ($preview || count($patterns)!==1 || $line->provider!=='sptrans'
             || (int)$line->sptrans_id<=0 || !in_array((int)$line->sptrans_direction,[1,2],true)
             || ($patterns[0]['matching_status']??null)!=='confirmed'
-            || ($patterns[0]['publication_status']??null)!=='active') { return $vehicles; }
+            || ($patterns[0]['operationally_eligible']??false)!==true) { return $vehicles; }
         $eligible=array_filter($vehicles,fn($v)=>$v['match_status']==='matched' && !empty($v['upcoming_stops']));
         if (!$eligible) { return $vehicles; }
         try {
