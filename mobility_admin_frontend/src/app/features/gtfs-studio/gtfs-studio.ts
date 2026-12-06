@@ -13,7 +13,7 @@ import { type DerivedPattern, type DerivedPatternRef, type GtfsCatalog, type Gtf
 import { GtfsPatternMap, type MapStyle, type SegmentTrace } from './gtfs-pattern-map';
 import { GtfsStudioApi } from './gtfs-studio.api';
 import { identifiesPattern, isCurrentMapping, mappingStatus, patternMappingLabel } from './pattern-mapping';
-import { PatternReview, type ReviewPattern } from './pattern-review';
+import { type MappingChange, PatternReview, type ReviewPattern } from './pattern-review';
 import type { VehiclePosition } from './vehicle-evidence';
 import { NormalizationJobs } from './normalization-jobs';
 import { lineSearchText, type LineCatalogProgress, OperationalLineCatalog } from './operational-line-catalog';
@@ -65,10 +65,12 @@ export class GtfsStudio {
   protected readonly mappingStatus = mappingStatus;
   protected readonly reviewPattern = computed<ReviewPattern | null>(() => {
     const pattern = this.pattern();
+    const choice = this.choice();
     if (!pattern) return null;
     return {
       pattern_id: pattern.pattern_id, feed_version_id: pattern.feed_version_id,
       route_id: pattern.route_id, shape_id: pattern.shape_id, gtfs_direction_id: pattern.gtfs_direction_id,
+      derivedLineId: choice?.kind === 'derived' ? choice.data.line_id : null,
       headsign: this.originalPattern()?.gtfs_headsign ?? this.derivedPattern()?.headsign ?? null,
       firstStop: this.originalPattern()?.first_stop ?? this.derivedPattern()?.origin ?? null,
       lastStop: this.originalPattern()?.last_stop ?? this.derivedPattern()?.destination ?? null,
@@ -309,8 +311,10 @@ export class GtfsStudio {
     if (fromMap) this.stopRows()[index]?.nativeElement.scrollIntoView?.({ block: 'nearest' });
   }
 
-  protected refreshAfterAssociation(code: string): void {
-    this.refreshCatalog(code, 'Associação salva. A atualização do catálogo falhou. Consulte a linha novamente.');
+  protected refreshAfterMappingChange(code: string, change: MappingChange): void {
+    const message = change === 'association' ? 'Associação salva.'
+      : change === 'revoked' ? 'Revogação registrada.' : 'Aprovação registrada.';
+    this.refreshCatalog(code, message + ' A atualização do catálogo falhou. Consulte a linha novamente.');
   }
 
   private refreshCatalog(code: string, errorMessage = 'Job concluído. A atualização do catálogo falhou. Pesquise a linha novamente.'): void {
@@ -319,15 +323,20 @@ export class GtfsStudio {
     this.refreshError.set('');
     this.refreshRequest = this.api.catalog(code).pipe(takeUntilDestroyed(this.destroy)).subscribe({
       next: (data) => {
-        const previous = this.catalog();
-        const originals = new Map(previous?.patterns.map((pattern) => [patternKey(pattern), pattern]));
-        this.state.set({ kind: 'success', data: {
-          ...data, patterns: data.patterns.map((pattern) => originals.get(patternKey(pattern)) ?? pattern),
-        } });
-        if (!this.choice()) this.selectPattern(this.choices()[0]?.key ?? '');
+        this.applyRefreshedCatalog(data);
       },
       error: () => this.refreshError.set(errorMessage),
     });
+  }
+
+  protected applyRefreshedCatalog(data: GtfsCatalog): void {
+    const previous = this.catalog();
+    if (previous?.code !== data.code) return;
+    const originals = new Map(previous.patterns.map((pattern) => [patternKey(pattern), pattern]));
+    this.state.set({ kind: 'success', data: {
+      ...data, patterns: data.patterns.map((pattern) => originals.get(patternKey(pattern)) ?? pattern),
+    } });
+    if (!this.choice()) this.selectPattern(this.choices()[0]?.key ?? '');
   }
 
   private errorMessage(error: unknown): string {

@@ -7,6 +7,7 @@
 .review-line-label { display: block; font-size: 12px; font-weight: 800; margin-bottom: 4px; }
 select { width: min(100%, 580px); min-height: 38px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); padding: 0 8px; }
 .review-toggle { display: flex; gap: 6px; margin-top: 10px; font-size: 13px; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .mapping-form, .mapping-result, .mapping-conflict { margin-top: 12px; }
 .mapping-form fieldset { min-width: 0; display: grid; justify-items: start; gap: 5px; }
 .mapping-form legend { margin-bottom: 6px; font-weight: 800; }

@@ -109,8 +109,8 @@
         }
         @if (pattern()) {
           <div class="pattern-actions">
-            @if (!reviewing() && result.data.lines.length) {
-              <button class="button secondary" type="button" (click)="reviewing.set(true)">Associar pattern à linha</button>
+            @if (!reviewing() && result.data.lines.length && (!derivedPattern() || operationalLine())) {
+              <button class="button secondary" type="button" (click)="reviewing.set(true)">{{ derivedPattern() ? 'Conferir aprovação operacional' : 'Associar pattern à linha' }}</button>
             }
             @if (!editing() && canEdit()) {
               <button class="button secondary" type="button" (click)="editing.set(true)">Criar patterns derivados</button>
@@ -148,7 +148,8 @@
             <div class="studio-tools">
               @if (reviewing() && reviewPattern(); as target) {
                 <ot-pattern-review [pattern]="target" [lines]="result.data.lines" [mappings]="result.data.mappings"
-                  (closed)="reviewing.set(false)" (saved)="refreshAfterAssociation(result.data.code)" />
+                  (closed)="reviewing.set(false)" (saved)="refreshAfterMappingChange(result.data.code, $event)"
+                  (catalogRefreshed)="applyRefreshedCatalog($event)" />
               }
               @if (editing() && originalPattern(); as original) {
                 <ot-derived-pattern-editor [pattern]="original" [code]="result.data.code" [lines]="result.data.lines"
