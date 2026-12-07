@@ -14,7 +14,6 @@ import (
 
 	"go.laravel.com/config"
 	"go.laravel.com/db"
-	"go.laravel.com/hash"
 	"go.laravel.com/httpclienttest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/routing"
@@ -25,6 +24,7 @@ import (
 	"app/models"
 	"app/routes"
 	"app/services"
+	"app/tests/fixtures"
 )
 
 type phpTokenRow struct {
@@ -54,13 +54,13 @@ func TestSanctumPHPGoInteroperability(t *testing.T) {
 		PasswordHash string      `json:"password_hash"`
 		Row          phpTokenRow `json:"row"`
 	}
-	runSanctumPHP(t, "mint", map[string]string{"password": password}, &minted)
+	runSanctumPHP(t, "mint", map[string]string{"password": password, "pepper": fixtures.PasswordPepper}, &minted)
 
 	dsn := url.URL{Scheme: "postgres", User: url.User("sanctum_fixture"), Host: "localhost", Path: "/" + database}
 	dsn.RawQuery = url.Values{"host": {socket}, "port": {"55461"}, "sslmode": {"disable"}}.Encode()
 	options := bootstrap.Options()
 	options.Env = config.NewEnv(map[string]string{
-		"APP_ENV": "testing", "APP_BASE_PATH": t.TempDir(), "DATABASE_URL": dsn.String(), "BCRYPT_ROUNDS": "4",
+		"APP_ENV": "testing", "PASSWORD_PEPPER": fixtures.PasswordPepper, "APP_BASE_PATH": t.TempDir(), "DATABASE_URL": dsn.String(),
 		"SESSION_DRIVER": "memory", "CACHE_STORE": "memory", "QUEUE_CONNECTION": "sync", "OTEL_SDK_DISABLED": "true",
 		"GTFS_STUDIO_ENABLED": "true", "GTFS_STUDIO_ADMIN_IDS": "1", "GTFS_PREVIEW_ENABLED": "false",
 		"PROCESSOR_URL": "http://processor.invalid", "PROCESSOR_ADMIN_TOKEN": strings.Repeat("x", 32),
@@ -135,7 +135,7 @@ func TestSanctumPHPGoInteroperability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	goHash, err := hash.Make(ctx, password)
+	goHash, err := services.From(ctx).Passwords.Hash(ctx, password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestSanctumPHPGoInteroperability(t *testing.T) {
 		PasswordValid bool `json:"password_valid"`
 		Tracked       bool
 	}
-	runSanctumPHP(t, "verify", map[string]any{"bearer": goLogin.Token, "row": goRow, "password_hash": goHash, "password": password}, &phpVerified)
+	runSanctumPHP(t, "verify", map[string]any{"bearer": goLogin.Token, "row": goRow, "password_hash": goHash, "password": password, "pepper": fixtures.PasswordPepper}, &phpVerified)
 	if !phpVerified.Authenticated || !phpVerified.AllAbilities || !phpVerified.PasswordValid || !phpVerified.Tracked {
 		t.Fatalf("PHP rejected a Go credential or failed to track it: %+v", phpVerified)
 	}

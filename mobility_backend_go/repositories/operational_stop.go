@@ -23,8 +23,7 @@ type confirmedPatternRow struct {
 	Occurrences     int64  `db:"occurrences"`
 }
 
-func (OperationalStop) ConfirmedPatternCodes(ctx context.Context, lineID, cl int64, direction int, feed, pattern int64) (map[int]PatternCode, error) {
-	const query = `WITH linked AS (
+const confirmedPatternCodesQuery = `WITH linked AS (
             SELECT DISTINCT o.pattern_sequence,o.gtfs_stop_pk,o.gtfs_stop_id,cp.sptrans_stop_code AS cp
             FROM public.lines l
             JOIN gtfs.operational_journey_pattern_occurrences o ON o.line_id=l.id AND o.source_kind='gtfs_schedule'
@@ -39,7 +38,9 @@ func (OperationalStop) ConfirmedPatternCodes(ctx context.Context, lineID, cl int
               AND o.feed_version_id=? AND o.pattern_id=?
         ) SELECT *,count(*) OVER (PARTITION BY pattern_sequence) AS codes,
             count(*) OVER (PARTITION BY cp) AS occurrences FROM linked`
-	rows, err := db.From(ctx).Select[confirmedPatternRow](ctx, query, lineID, cl, direction, feed, pattern)
+
+func (OperationalStop) ConfirmedPatternCodes(ctx context.Context, lineID, cl int64, direction int, feed, pattern int64) (map[int]PatternCode, error) {
+	rows, err := selectStopProgressLookup[confirmedPatternRow](ctx, confirmedPatternCodesQuery, lineID, cl, direction, feed, pattern)
 	if err != nil {
 		return nil, err
 	}

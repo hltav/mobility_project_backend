@@ -18,6 +18,7 @@ import (
 
 	"app/bootstrap"
 	"app/services"
+	"app/tests/fixtures"
 )
 
 func TestInfrastructureUsesSharedPostgresAndValkeyClients(t *testing.T) {
@@ -158,6 +159,7 @@ func infrastructureApp(t *testing.T, settings map[string]string) *laraveltest.Cl
 	options := bootstrap.Options()
 	options.Env = config.NewEnv(map[string]string{
 		"APP_ENV":           "testing",
+		"PASSWORD_PEPPER":   fixtures.PasswordPepper,
 		"APP_BASE_PATH":     t.TempDir(),
 		"SESSION_DRIVER":    "memory",
 		"CACHE_STORE":       "memory",

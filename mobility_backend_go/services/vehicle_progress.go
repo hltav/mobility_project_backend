@@ -12,6 +12,7 @@ import (
 
 	"app/models"
 	"app/repositories"
+	"app/support/stopprofile"
 )
 
 type VehicleProgressService struct {
@@ -38,7 +39,9 @@ type vehicleProgressSources struct {
 }
 
 func (s VehicleProgressService) ForOperationalLine(ctx context.Context, line models.Line) (VehicleProgressResult, error) {
+	finishEligibility := stopprofile.From(ctx).Time("eligibility")
 	rows, err := (repositories.JourneyPattern{}).ForStopProgress(ctx, line.ID)
+	finishEligibility()
 	if err != nil {
 		return VehicleProgressResult{}, err
 	}
@@ -64,7 +67,14 @@ func (s VehicleProgressService) ForLine(ctx context.Context, line models.Line, p
 }
 
 func (s VehicleProgressService) forLine(ctx context.Context, line models.Line, patterns []map[string]any, preview bool, sources vehicleProgressSources) (VehicleProgressResult, error) {
+	profile := stopprofile.From(ctx)
+	finishSnapshot := profile.Time("vehicle_snapshot")
 	snapshot := sources.snapshot(ctx, defaultValue(line.SPTransID, 0))
+	finishSnapshot()
+	profile.Count("snapshot_entries", len(snapshot))
+	profile.Count("patterns", len(patterns))
+	profile.Count("processor_http_calls", 0)
+	finishFiltering := profile.Time("observation_filtering")
 	vehicles := make([]map[string]any, 0, len(snapshot))
 	var observations []repositories.ProjectionObservation
 	prefixCounts := make(map[string]int, len(snapshot))
@@ -104,21 +114,33 @@ func (s VehicleProgressService) forLine(ctx context.Context, line models.Line, p
 			observations = append(observations, repositories.ProjectionObservation{N: i, Lat: lat, Lng: lng})
 		}
 	}
+	finishFiltering()
+	profile.Count("vehicles", len(vehicles))
+	profile.Count("projected_observations", len(observations))
 	if len(observations) > 0 {
 		ids := projectionIdentities(line.ID, patterns, preview)
+		profile.Count("project_calls", 1)
+		finishProject := profile.Time("project")
 		projections, err := sources.project(ctx, ids, observations, preview)
+		finishProject()
+		profile.Count("projection_rows", len(projections))
 		if err != nil {
 			return VehicleProgressResult{}, err
 		}
+		finishInterpretation := profile.Time("progress_calculation")
 		for _, projection := range projections {
 			row, err := projectionFields(projection)
 			if err != nil {
+				finishInterpretation()
 				return VehicleProgressResult{}, err
 			}
 			maps.Copy(vehicles[projection.N], s.Interpret(row, preview))
 		}
+		finishInterpretation()
 	}
+	finishETA := profile.Time("eta_total")
 	s.withOfficialETA(ctx, line, patterns, vehicles, preview, sources)
+	finishETA()
 
 	result := VehicleProgressResult{ContractVersion: 1, Mode: "operational", Source: "processor_snapshot", Status: "available", Vehicles: vehicles}
 	if preview {
@@ -207,7 +229,11 @@ func (s VehicleProgressService) withOfficialETA(ctx context.Context, line models
 	pattern := patterns[0]
 	feed, _ := etaInteger(pattern["feed_version_id"])
 	patternID, _ := etaInteger(pattern["pattern_id"])
+	profile := stopprofile.From(ctx)
+	profile.Count("stop_code_queries", 1)
+	finishCodes := profile.Time("prediction_stop_codes")
 	codes, err := sources.codes(ctx, line.ID, cl, direction, feed, patternID)
+	finishCodes()
 	if err != nil {
 		for _, i := range eligible {
 			applyPredictionDependencyFailure(vehicles[i])
@@ -217,11 +243,19 @@ func (s VehicleProgressService) withOfficialETA(ctx context.Context, line models
 	if len(codes) == 0 {
 		return
 	}
+	profile.Count("prediction_reads", 1)
+	finishPrediction := profile.Time("prediction_snapshot")
 	snapshot := sources.prediction(ctx, cl, direction)
+	finishPrediction()
+	profile.Count("prediction_snapshot_bytes", len(snapshot))
+	profile.Count("eta_vehicles", len(eligible))
+	finishCalculation := profile.Time("eta_calculation")
+	defer finishCalculation()
 	now := sources.now()
 	for _, index := range eligible {
 		vehicle := vehicles[index]
 		stops, _ := etaRecords(vehicle["upcoming_stops"])
+		profile.Count("eta_stops", len(stops))
 		for _, stop := range stops {
 			sequence, _ := etaInteger(stop["stop_sequence"])
 			code, found := codes[int(sequence)]

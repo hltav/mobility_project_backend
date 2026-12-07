@@ -137,3 +137,17 @@ func (s *Services) StopsForLine(ctx context.Context, lineID int64, direction *in
 	}
 	return result, nil
 }
+
+func (s *Services) LineCatalog(ctx context.Context) (dto.LineCatalog, error) {
+	lines, err := (repositories.Line{}).Catalog(ctx)
+	if err != nil {
+		return dto.LineCatalog{}, err
+	}
+	// A line has no feed source in the current schema. Mappings associate it
+	// with patterns from potentially multiple feeds, independently of the line.
+	records := make([]dto.LineCatalogRecord, 0, len(lines))
+	for _, line := range lines {
+		records = append(records, dto.LineCatalogRecordFromModel(line))
+	}
+	return dto.LineCatalog{Total: len(records), Records: records}, nil
+}

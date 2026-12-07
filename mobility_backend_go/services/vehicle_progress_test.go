@@ -10,6 +10,7 @@ import (
 
 	"app/models"
 	"app/repositories"
+	"app/support/stopprofile"
 )
 
 const progressFixtureStops = `[
@@ -88,9 +89,24 @@ func TestVehicleProgressUsesOnePredictionSnapshotAndPreservesETAOrder(t *testing
 		prediction: func(context.Context, int64, int) json.RawMessage { reads++; return raw },
 	}
 	service := VehicleProgressService{}
-	out, err := service.forLine(t.Context(), line, []map[string]any{pattern}, false, sources)
+	ctx, profile := stopprofile.Start(t.Context())
+	out, err := service.forLine(ctx, line, []map[string]any{pattern}, false, sources)
 	if err != nil || len(out.Vehicles) != 1 {
 		t.Fatalf("vehicle progress = %v, %v", out, err)
+	}
+	for metric, want := range map[string]int{
+		"snapshot_entries": 1, "vehicles": 1, "projected_observations": 1, "project_calls": 1,
+		"projection_rows": 1, "stop_code_queries": 1, "prediction_reads": 1, "eta_stops": 3,
+		"processor_http_calls": 0, "prediction_snapshot_bytes": len(raw),
+	} {
+		if got := profile.Counts[metric]; got != want {
+			t.Errorf("%s = %d, want %d", metric, got, want)
+		}
+	}
+	for _, stage := range []string{"vehicle_snapshot", "observation_filtering", "project", "progress_calculation", "prediction_stop_codes", "prediction_snapshot", "eta_calculation"} {
+		if _, exists := profile.Milliseconds[stage]; !exists {
+			t.Errorf("missing recorded stage %s", stage)
+		}
 	}
 	vehicle := out.Vehicles[0]
 	stops, _ := etaRecords(vehicle["upcoming_stops"])

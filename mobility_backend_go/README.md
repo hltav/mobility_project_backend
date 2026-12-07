@@ -27,6 +27,33 @@ Laravel for Go has extensive and thorough [documentation](https://laravel.com/go
 - O model Eloquent `SptransLine` só aparece no relacionamento de mapping legado. O Processor grava as identidades SPTrans em `public.lines`, já representada por `models.Line`. Os metadados em `lines:id:<CL>:v2` são cache de exibição. Consulte `mobility_processor/internal/lines/repository.go`, `mobility_processor/internal/api/buses.go` e `mobility_backend/app/Services/ValkeyService.php`.
 - `gtfs.stop_times` referencia o stop GTFS pela versão do feed e pela chave interna. O acesso pelo registro legado de paradas passa por `public.stop_source_references`, com referência GTFS confirmada e `legacy_visible`. A consulta de viagens publicadas usa `gtfs.active_stop_times`.
 
+## Senhas no backend Go
+
+Login e cadastro passam os 32 bytes do HMAC-SHA256 da senha ao Argon2id v19. A chave do HMAC são os bytes decodificados de `PASSWORD_PEPPER`. O cadastro exige pelo menos oito caracteres. O hash padrão permanece no formato PHC, com 97 caracteres, e cabe em `public.users.password` (`varchar(255)`). O limite de operações criptográficas vale por processo. A espera por uma vaga respeita o contexto da requisição. Uma operação que já iniciou retém a vaga até terminar.
+
+| Variável | Padrão | Limites |
+| --- | ---: | ---: |
+| `ARGON2ID_MEMORY_KIB` | 32768 | 19456–65536 |
+| `ARGON2ID_ITERATIONS` | 3 | 2–6 |
+| `ARGON2ID_PARALLELISM` | 1 | 1–4 |
+| `ARGON2ID_SALT_BYTES` | 16 | 16–32 |
+| `ARGON2ID_HASH_BYTES` | 32 | 32–64 |
+| `ARGON2ID_MAX_CONCURRENT` | 2 | 1–8 |
+
+Defina `PASSWORD_PEPPER` no ambiente ou `BACKEND_GO_PASSWORD_PEPPER` ao usar Compose. Gere uma chave de 32 bytes aleatórios com `openssl rand -hex 32` e armazene a saída de 64 caracteres hexadecimais em um gerenciador de segredos. Injete a mesma chave em todas as instâncias que compartilham a base de usuários e a preserve entre reinicializações e implantações. Mantenha uma cópia recuperável sob controle de acesso, separada do banco. A aplicação recusa a inicialização se a variável estiver ausente ou o formato estiver inválido.
+
+Os parâmetros de Argon2id permanecem no PHC. Tentativas com hash ausente, inválido ou bcrypt executam HMAC e uma derivação simulada antes de receber HTTP 401. Contas com hashes bcrypt ou Argon2id gerados sem pepper precisam redefinir a senha para fazer login no Go.
+
+A perda do pepper torna os hashes existentes inutilizáveis para login. Uma rotação planejada exige redefinir as senhas ou implementar suporte temporário e versionado à chave antiga, com recálculo após autenticação válida. Trocar a variável diretamente invalida o login por senha das contas gravadas com a chave anterior. O código atual usa uma única chave.
+
+O Laravel PHP precisa aplicar HMAC-SHA256 à senha com a mesma chave decodificada e passar os 32 bytes brutos do resultado ao Argon2id no cadastro e na verificação. Configurar apenas `HASH_DRIVER=argon2id` é insuficiente. Os tokens Sanctum permanecem interoperáveis.
+
+### Testes de autenticação
+
+Execute `go test ./services ./tests/feature -run 'TestPasswords|TestPasswordPepperRequiredAtStartup'` para validar a política com fixtures sintéticas. O teste cruzado de formato requer PHP CLI com Argon2id.
+
+`TestPasswordAuthArgon2idHTTP` e `TestSanctumPHPGoInteroperability` usam bancos PostgreSQL descartáveis separados, com as tabelas de usuários e tokens. Configure `SANCTUM_FIXTURE_SOCKET` com o diretório do socket Unix local (`/tmp/open-transit-sanctum.*`, porta 55461) e `SANCTUM_FIXTURE_DB` com o nome do banco de cada execução (prefixo `sanctum_fixture_`). O teste Sanctum também precisa da extensão SQLite para a fixture em memória e de `SANCTUM_PHP_VENDOR` apontando para as dependências PHP do lockfile. Os testes usam um pepper sintético próprio.
+
 ## Code of Conduct
 
 In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).

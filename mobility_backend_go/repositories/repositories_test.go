@@ -18,9 +18,19 @@ func TestOperationalStopExcludesSharedCodesAndSequences(t *testing.T) {
 }
 
 func TestVehicleProgressEmptyBatchDoesNotUseDatabase(t *testing.T) {
-	rows, err := (VehicleProgress{}).Project(t.Context(), []ProjectionPattern{{PatternID: 1}}, nil, true)
-	if err != nil || rows == nil || len(rows) != 0 {
-		t.Fatalf("empty projection = %v, %v", rows, err)
+	for _, preview := range []bool{false, true} {
+		for _, batch := range []struct {
+			patterns     []ProjectionPattern
+			observations []ProjectionObservation
+		}{
+			{patterns: []ProjectionPattern{{PatternID: 1}}},
+			{observations: []ProjectionObservation{{N: 1}}},
+		} {
+			rows, err := (VehicleProgress{}).Project(t.Context(), batch.patterns, batch.observations, preview)
+			if err != nil || rows == nil || len(rows) != 0 {
+				t.Fatalf("empty projection (preview=%t) = %v, %v", preview, rows, err)
+			}
+		}
 	}
 }
 

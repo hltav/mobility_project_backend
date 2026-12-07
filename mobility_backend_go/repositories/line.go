@@ -53,3 +53,11 @@ func optionalLine(line models.Line, err error) (*models.Line, error) {
 	}
 	return &line, nil
 }
+
+// Catalog returns the same operational rows as Search without a term.
+func (Line) Catalog(ctx context.Context) ([]models.Line, error) {
+	const query = `SELECT id, code, name, provider, sptrans_id, sptrans_direction,
+		headsign_primary_to_secondary, headsign_secondary_to_primary
+		FROM public.lines ORDER BY code, id`
+	return db.Select[models.Line](ctx, query)
+}

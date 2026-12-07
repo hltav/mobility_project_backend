@@ -27,8 +27,7 @@ type ProgressMapping struct {
 	WasPublished          bool   `json:"-"`
 }
 
-func (JourneyPattern) ForStopProgress(ctx context.Context, lineID int64) ([]ProgressMapping, error) {
-	const query = `WITH published AS (
+const stopProgressMappingsQuery = `WITH published AS (
             SELECT m.id FROM gtfs.active_journey_patterns p
             JOIN public.line_route_mappings m ON ` + confirmedMapping + `
             WHERE m.line_id=?
@@ -37,11 +36,26 @@ func (JourneyPattern) ForStopProgress(ctx context.Context, lineID int64) ([]Prog
             (SELECT count(*) FROM published) AS published_count,
             EXISTS(SELECT 1 FROM published p WHERE p.id=e.mapping_id) AS was_published
         FROM gtfs.operational_journey_pattern_mappings e WHERE e.line_id=?`
-	rows, err := db.From(ctx).Select[ProgressMapping](ctx, query, lineID, lineID)
+
+func (JourneyPattern) ForStopProgress(ctx context.Context, lineID int64) ([]ProgressMapping, error) {
+	rows, err := selectStopProgressLookup[ProgressMapping](ctx, stopProgressMappingsQuery, lineID, lineID)
 	if err != nil {
 		return nil, err
 	}
 	return selectProgressMappings(rows), nil
+}
+
+func selectStopProgressLookup[T any](ctx context.Context, query string, args ...any) ([]T, error) {
+	nested := db.InTransaction(ctx)
+	return db.TransactionValue(ctx, func(txCtx context.Context) ([]T, error) {
+		// SET LOCAL would survive releasing a savepoint in the caller's transaction.
+		if !nested {
+			if _, err := db.From(txCtx).ExecContext(txCtx, officialJourneyPatternsPlanner); err != nil {
+				return nil, err
+			}
+		}
+		return db.Select[T](txCtx, query, args...)
+	})
 }
 
 func selectProgressMappings(rows []ProgressMapping) []ProgressMapping {
@@ -79,10 +93,24 @@ type journeyPatternRow struct {
 	LengthM             *float64
 }
 
-func (JourneyPattern) OfficialForLine(ctx context.Context, lineID int64) ([]map[string]any, error) {
-	const query = `SELECT * FROM gtfs.operational_journey_patterns
+const officialJourneyPatternsQuery = `SELECT * FROM gtfs.operational_journey_patterns
             WHERE line_id=? ORDER BY feed_version_id,route_id,pattern_id`
-	rows, err := db.From(ctx).Select[journeyPatternRow](ctx, query, lineID)
+
+const officialJourneyPatternsPlanner = `SET LOCAL join_collapse_limit = 4;
+SET LOCAL from_collapse_limit = 4;
+SET LOCAL plan_cache_mode = force_generic_plan`
+
+func (JourneyPattern) OfficialForLine(ctx context.Context, lineID int64) ([]map[string]any, error) {
+	nested := db.InTransaction(ctx)
+	rows, err := db.TransactionValue(ctx, func(txCtx context.Context) ([]journeyPatternRow, error) {
+		// Releasing a savepoint would keep SET LOCAL in effect in the caller's transaction.
+		if !nested {
+			if _, err := db.From(txCtx).ExecContext(txCtx, officialJourneyPatternsPlanner); err != nil {
+				return nil, err
+			}
+		}
+		return db.Select[journeyPatternRow](txCtx, officialJourneyPatternsQuery, lineID)
+	})
 	if err != nil {
 		return nil, err
 	}

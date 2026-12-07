@@ -50,7 +50,7 @@ func Options() laravel.Options {
 		Listeners: listeners.All,
 		Jobs:      jobs.All,
 
-		Services: laravel.BuildServices(services.New),
+		Register: services.Register,
 	}
 }
 

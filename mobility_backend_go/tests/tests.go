@@ -6,6 +6,7 @@ import (
 	"go.laravel.com/laraveltest"
 
 	"app/bootstrap"
+	"app/tests/fixtures"
 )
 
 func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
@@ -13,7 +14,7 @@ func New(t testing.TB, with ...laraveltest.Option) *laraveltest.Client {
 		laraveltest.Env(map[string]string{
 			"APP_ENV":              "testing",
 			"APP_DEBUG":            "true",
-			"BCRYPT_ROUNDS":        "4",
+			"PASSWORD_PEPPER":      fixtures.PasswordPepper,
 			"BROADCAST_CONNECTION": "discard",
 			"CACHE_STORE":          "memory",
 			"FEATURE_STORE":        "memory",

@@ -22,8 +22,9 @@ func API(route *routing.Router, _ *config.Config) {
 	route.Post("/internal/lines/update-coordinates", api.UpdateLineCoordinates)
 
 	protected := route.Middleware(openmiddleware.Sanctum{})
-	protected.Get("/v1/lines/{id}/vehicles/stop-progress", api.VehicleProgress).Where("id", routing.Number)
-	protected.Get("/v1/gtfs/preview/feeds/{feedId}/patterns/{patternId}/lines/{id}/vehicles/stop-progress", api.VehicleProgressPreview).
+	stopProgress := route.Middleware(openmiddleware.StopProgressProfile{}, openmiddleware.Sanctum{})
+	stopProgress.Get("/v1/lines/{id}/vehicles/stop-progress", api.VehicleProgress).Where("id", routing.Number)
+	stopProgress.Get("/v1/gtfs/preview/feeds/{feedId}/patterns/{patternId}/lines/{id}/vehicles/stop-progress", api.VehicleProgressPreview).
 		Where("feedId", routing.Number).Where("patternId", routing.Number).Where("id", routing.Number)
 	protected.Get("/v1/lines/{id}/journey-patterns", api.JourneyPatterns).Where("id", routing.Number)
 	protected.Get("/v1/gtfs/preview/feeds/{feedId}/routes/{routeId}/journey-patterns", api.JourneyPreview).
@@ -34,6 +35,7 @@ func API(route *routing.Router, _ *config.Config) {
 		Where("feedId", routing.Number).Where("routeId", routing.Number)
 
 	studio := protected.Prefix("/v1/admin/gtfs")
+	studio.Get("/catalog/lines", api.StudioLineCatalog)
 	throttle := middleware.ThrottlePerMinute(20).WithBucket("gtfs-studio-20")
 	studio.Get("/routes/{code}", api.StudioRoute).Where("code", routing.Matches(`[A-Za-z0-9][A-Za-z0-9.-]{0,31}`))
 	studio.Post("/line-route-mappings", api.StudioStoreMapping).Middleware(throttle)

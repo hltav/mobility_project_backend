@@ -10,7 +10,6 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
-	"go.laravel.com/hash"
 	"go.laravel.com/model"
 	"go.laravel.com/str"
 
@@ -46,17 +45,12 @@ func (a Auth) Login(ctx context.Context, email, password string) (*Authenticatio
 	if user.Password != nil {
 		hashed = *user.Password
 	}
-	if !hash.From(ctx).CheckLogin(password, hashed) {
-		return nil, nil
+	verified, verifyErr := From(ctx).Passwords.Verify(ctx, password, hashed)
+	if verifyErr != nil {
+		return nil, verifyErr
 	}
-	if hash.NeedsRehash(ctx, hashed) {
-		updated, err := hash.Make(ctx, password)
-		if err != nil {
-			return nil, err
-		}
-		if err := model.Update(ctx, &user, db.Values{"password": updated}); err != nil {
-			return nil, err
-		}
+	if !verified {
+		return nil, nil
 	}
 	return a.issueToken(ctx, user)
 }
@@ -79,7 +73,7 @@ func (a Auth) LoginWithGoogle(ctx context.Context, google GoogleUser) (*Authenti
 }
 
 func (a Auth) Register(ctx context.Context, name, email, password string) (*Authentication, error) {
-	hashed, err := hash.Make(ctx, password)
+	hashed, err := From(ctx).Passwords.Hash(ctx, password)
 	if err != nil {
 		return nil, err
 	}

@@ -224,3 +224,14 @@ func studioForward(r *web.Request, method, path string, body json.RawMessage) *w
 	}
 	return noStore(web.JSON(payload).WithStatus(response.Status))
 }
+
+func StudioLineCatalog(r *web.Request) *web.Response {
+	if _, denied := studioAccess(r); denied != nil {
+		return denied
+	}
+	catalog, err := services.From(r).LineCatalog(r)
+	if err != nil {
+		return web.Fail(err)
+	}
+	return noStore(data(catalog))
+}

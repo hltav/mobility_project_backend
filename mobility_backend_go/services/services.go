@@ -8,28 +8,36 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
-	"go.laravel.com/config"
 	"go.laravel.com/httpclient"
 )
 
 type Services struct {
-	GTFSPreviewEnabled  bool
-	GTFSStudioEnabled   bool
-	GTFSStudioAdminIDs  []string
-	Auth                Auth
-	Processor           *httpclient.Client
-	ProcessorAdminToken string
+	GTFSPreviewEnabled    bool
+	GTFSStudioEnabled     bool
+	GTFSStudioAdminIDs    []string
+	Auth                  Auth
+	Passwords             *Passwords
+	StopProgressProfiling bool
+	Processor             *httpclient.Client
+	ProcessorAdminToken   string
 }
 
-func New(env *config.Env, _ *laravel.App) Services {
+func Register(app *laravel.Registrar) error {
+	env := app.Env()
+	passwords, err := newPasswords(env)
+	if err != nil {
+		return err
+	}
 	baseURL := env.Value("PROCESSOR_URL", "http://localhost:8080", processorURL)
 	timeout := env.Value("PROCESSOR_HTTP_TIMEOUT", 5*time.Second, positiveDuration)
 	connectTimeout := env.Value("PROCESSOR_CONNECT_TIMEOUT", 2*time.Second, positiveDuration)
-	return Services{
-		GTFSPreviewEnabled: env.Bool("GTFS_PREVIEW_ENABLED", false),
-		GTFSStudioEnabled:  env.Bool("GTFS_STUDIO_ENABLED", false),
-		GTFSStudioAdminIDs: env.List("GTFS_STUDIO_ADMIN_IDS"),
-		Auth:               Auth{TokenPrefix: env.String("SANCTUM_TOKEN_PREFIX", "")},
+	app.Services(&Services{
+		GTFSPreviewEnabled:    env.Bool("GTFS_PREVIEW_ENABLED", false),
+		GTFSStudioEnabled:     env.Bool("GTFS_STUDIO_ENABLED", false),
+		GTFSStudioAdminIDs:    env.List("GTFS_STUDIO_ADMIN_IDS"),
+		Auth:                  Auth{TokenPrefix: env.String("SANCTUM_TOKEN_PREFIX", "")},
+		Passwords:             passwords,
+		StopProgressProfiling: env.Bool("STOP_PROGRESS_PROFILING", false),
 		Processor: httpclient.BaseURL(baseURL).
 			AcceptJSON().
 			Timeout(timeout).
@@ -39,7 +47,8 @@ func New(env *config.Env, _ *laravel.App) Services {
 			}).
 			EnsureSuccessful(),
 		ProcessorAdminToken: env.String("PROCESSOR_ADMIN_TOKEN", ""),
-	}
+	})
+	return nil
 }
 
 func From(ctx context.Context) *Services {

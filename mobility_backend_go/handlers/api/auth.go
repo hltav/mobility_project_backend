@@ -34,7 +34,7 @@ func (f *registerForm) Rules() validation.Rules {
 		rule.Min(3).Message("O nome deve ter no mínimo 3 caracteres."), rule.Max(100)),
 		emailRules(&f.Email, rule.Message(model.Unique[models.User](), "Este e-mail já está em uso.")),
 		rule.Field(&f.Password, rule.Required.Message("A senha é obrigatória."),
-			rule.Min(6).Message("A senha deve ter no mínimo 6 caracteres."), rule.Max(100).Message("A senha deve ter no máximo 100 caracteres."),
+			rule.Min(8).Message("A senha deve ter no mínimo 8 caracteres."), rule.Max(100).Message("A senha deve ter no máximo 100 caracteres."),
 			rule.Same(&f.Confirmation).Message("As senhas não conferem.")))
 }
 

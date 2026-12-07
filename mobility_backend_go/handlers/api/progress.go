@@ -7,6 +7,7 @@ import (
 
 	"app/repositories"
 	"app/services"
+	"app/support/stopprofile"
 )
 
 func VehicleProgress(r *web.Request) *web.Response {
@@ -17,7 +18,10 @@ func VehicleProgress(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	profile := stopprofile.From(r)
+	finishLine := profile.Time("line_lookup")
 	line, err := (repositories.Line{}).FindByID(r, id)
+	finishLine()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -28,21 +32,30 @@ func VehicleProgress(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return noStore(data(out))
+	finishJSON := profile.Time("serialization")
+	response := data(out)
+	finishJSON()
+	return noStore(response)
 }
 
 func VehicleProgressPreview(r *web.Request) *web.Response {
 	if !previewEnabled(r) {
 		return web.Abort(http.StatusNotFound)
 	}
-	if denied := rawPreviewAccess(r); denied != nil {
+	finishAccess := stopprofile.From(r).Time("preview_access")
+	denied := rawPreviewAccess(r)
+	finishAccess()
+	if denied != nil {
 		return denied
 	}
 	id, err := r.PathInt("id")
 	if err != nil {
 		return web.Fail(err)
 	}
+	profile := stopprofile.From(r)
+	finishLine := profile.Time("line_lookup")
 	line, err := (repositories.Line{}).FindByID(r, id)
+	finishLine()
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -57,6 +70,7 @@ func VehicleProgressPreview(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+	finishEligibility := profile.Time("eligibility")
 	repo := repositories.JourneyPattern{}
 	route, err := repo.ReadyPatternRouteID(r, feedID, patternID)
 	if err != nil {
@@ -74,9 +88,12 @@ func VehicleProgressPreview(r *web.Request) *web.Response {
 			}
 		}
 	}
+	finishEligibility()
 	out, err := (services.VehicleProgressService{}).ForLine(r, *line, selected, true)
 	if err != nil {
 		return web.Fail(err)
 	}
+	finishJSON := profile.Time("serialization")
+	defer finishJSON()
 	return data(out)
 }

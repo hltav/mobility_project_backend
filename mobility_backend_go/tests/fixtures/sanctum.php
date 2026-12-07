@@ -10,7 +10,7 @@ use Illuminate\Config\Repository;
 use Illuminate\Container\Container;
 use Illuminate\Database\Capsule\Manager;
 use Illuminate\Events\Dispatcher;
-use Illuminate\Hashing\BcryptHasher;
+use Illuminate\Hashing\Argon2IdHasher;
 use Illuminate\Hashing\HashManager;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -26,7 +26,7 @@ Facade::setFacadeApplication($container);
 $container->instance('config', new Repository([
     'sanctum' => ['guard' => [], 'token_prefix' => 'fixture_'],
     'auth' => ['providers' => ['users' => ['model' => User::class]]],
-    'hashing' => ['driver' => 'bcrypt', 'bcrypt' => ['rounds' => 4]],
+    'hashing' => ['driver' => 'argon2id', 'argon' => ['memory' => 32768, 'time' => 3, 'threads' => 1]],
 ]));
 $container->instance('date', new DateFactory());
 $container->instance('hash', new HashManager($container));
@@ -48,12 +48,14 @@ $pdo->exec('CREATE TABLE personal_access_tokens (
 Carbon::setTestNow(Carbon::parse('2026-12-01T12:00:00Z'));
 
 $input = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
-$bcrypt = new BcryptHasher(['rounds' => 4]);
+$pepper = hex2bin($input['pepper']);
+$prehashed = hash_hmac('sha256', $input['password'], $pepper, true);
+$argon = new Argon2IdHasher(['memory' => 32768, 'time' => 3, 'threads' => 1]);
 if ($argv[1] === 'mint') {
     $user = User::create([
         'name' => 'PHP fixture',
         'email' => 'php-fixture@example.invalid',
-        'password' => $bcrypt->make($input['password']),
+        'password' => $argon->make($prehashed),
     ]);
     $issued = $user->createToken('api-token', ['read:fixtures']);
     $out = [
@@ -82,7 +84,7 @@ if ($argv[1] === 'mint') {
     $out = [
         'authenticated' => $authenticated?->id === $user->id,
         'all_abilities' => $authenticated?->tokenCan('fixture:read') === true,
-        'password_valid' => $bcrypt->check($input['password'], $user->getAuthPassword()),
+        'password_valid' => $argon->check($prehashed, $user->getAuthPassword()),
         'tracked' => $record->last_used_at !== null,
     ];
 } else {

@@ -1,0 +1,14 @@
+# Build context allowlist.
+**
+!go.mod
+!go.sum
+!**/*.go
+!repositories/stop_reference_candidates.sql
+!resources/views/**/*.html
+
+**/*_test.go
+tests
+node_modules
+vendor
+storage
+.git

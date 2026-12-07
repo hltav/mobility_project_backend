@@ -10,6 +10,7 @@ import (
 
 	"app/models"
 	"app/services"
+	"app/support/stopprofile"
 )
 
 type Sanctum struct {
@@ -24,7 +25,9 @@ func SanctumIdentity(ctx context.Context) *services.SanctumIdentity {
 }
 
 func (s Sanctum) Handle(r *web.Request, next web.Next) *web.Response {
+	finish := stopprofile.From(r).Time("authentication")
 	identity, err := s.Guard.Authenticate(r, sanctumBearer(r.Header.Values("Authorization")))
+	finish()
 	if err != nil {
 		return web.Fail(err)
 	}

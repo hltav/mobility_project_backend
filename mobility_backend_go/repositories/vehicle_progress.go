@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"go.laravel.com/db"
+
+	"app/support/stopprofile"
 )
 
 type VehicleProgress struct{}
@@ -57,25 +59,52 @@ func (VehicleProgress) Project(ctx context.Context, patterns []ProjectionPattern
 		paths, occurrences = previewPaths, previewOccurrences
 	}
 	query := fmt.Sprintf(projectionSQL, paths, occurrences)
-	return db.From(ctx).Select[Projection](ctx, query, string(patternJSON), string(observationJSON))
+	nested := db.InTransaction(ctx)
+	profile := stopprofile.From(ctx)
+	finishBegin := profile.Time("project_begin")
+	return db.TransactionValue(ctx, func(txCtx context.Context) ([]Projection, error) {
+		finishBegin()
+		// SET LOCAL would survive a successful savepoint in the caller's transaction.
+		if !nested {
+			if _, err := db.From(txCtx).ExecContext(txCtx, projectionPlannerSettings); err != nil {
+				return nil, err
+			}
+		}
+		finishSQL := profile.Time("project_select")
+		defer finishSQL()
+		return db.Select[Projection](txCtx, query, string(patternJSON), string(observationJSON))
+	})
 }
+
+const projectionPlannerSettings = `SET LOCAL join_collapse_limit = 4;
+SET LOCAL from_collapse_limit = 4;
+SET LOCAL plan_cache_mode = force_generic_plan`
 
 const previewPaths = `SELECT p.feed_version_id,p.id AS pattern_id,p.gtfs_direction_id,s.path_geom,NULL::bigint AS mapping_id
                 FROM requested r JOIN gtfs.journey_patterns p ON (p.feed_version_id,p.id)=(r.feed_version_id,r.pattern_id)
                 JOIN gtfs.shapes s ON (s.feed_version_id,s.id)=(p.feed_version_id,p.shape_id) AND s.geometry_status='valid'
                 JOIN ingest.feed_versions v ON v.id=p.feed_version_id AND v.state='ready'`
 
-const operationalPaths = `SELECT p.feed_version_id,p.pattern_id,p.gtfs_direction_id,p.path_geom,p.mapping_id
-                FROM requested r JOIN gtfs.operational_journey_pattern_paths p
-                 ON (p.mapping_id,p.line_id,p.feed_version_id,p.pattern_id)=(r.mapping_id,r.line_id,r.feed_version_id,r.pattern_id)`
+// OFFSET 0 prevents pull-up of the correlated view lookups into catalog-wide joins.
+const operationalPaths = `SELECT p.feed_version_id,p.pattern_id,p.gtfs_direction_id,p.path_geom,p.mapping_id,p.line_id
+                FROM requested r CROSS JOIN LATERAL (
+                    SELECT p.feed_version_id,p.pattern_id,p.gtfs_direction_id,p.path_geom,p.mapping_id,p.line_id
+                    FROM gtfs.operational_journey_pattern_paths p
+                    WHERE (p.mapping_id,p.line_id,p.feed_version_id,p.pattern_id)=(r.mapping_id,r.line_id,r.feed_version_id,r.pattern_id)
+                    OFFSET 0
+                ) p`
 
 const previewOccurrences = `SELECT p.feed_version_id,p.pattern_id,st.id AS gtfs_stop_pk,ps.pattern_sequence,st.gtfs_stop_id,st.name,st.position_geom
                 FROM paths p JOIN gtfs.journey_pattern_stops ps ON (ps.feed_version_id,ps.pattern_id)=(p.feed_version_id,p.pattern_id)
                 JOIN gtfs.stops st ON (st.feed_version_id,st.id)=(ps.feed_version_id,ps.gtfs_stop_pk)`
 
 const operationalOccurrences = `SELECT o.feed_version_id,o.pattern_id,o.gtfs_stop_pk,o.pattern_sequence,o.gtfs_stop_id,o.name,o.position_geom
-                FROM paths p JOIN gtfs.operational_journey_pattern_occurrences o
-                 ON (o.mapping_id,o.feed_version_id,o.pattern_id)=(p.mapping_id,p.feed_version_id,p.pattern_id)`
+                FROM paths p CROSS JOIN LATERAL (
+                    SELECT o.feed_version_id,o.pattern_id,o.gtfs_stop_pk,o.pattern_sequence,o.gtfs_stop_id,o.name,o.position_geom
+                    FROM gtfs.operational_journey_pattern_occurrences o
+                    WHERE (o.mapping_id,o.line_id,o.feed_version_id,o.pattern_id)=(p.mapping_id,p.line_id,p.feed_version_id,p.pattern_id)
+                    OFFSET 0
+                ) o`
 
 const projectionSQL = `WITH requested AS (
             SELECT * FROM jsonb_to_recordset(?::jsonb) AS x(mapping_id bigint,line_id bigint,feed_version_id bigint,pattern_id bigint)
@@ -115,15 +144,11 @@ const projectionSQL = `WITH requested AS (
         ), ranked AS (
             SELECT *,min(lateral_m) OVER (PARTITION BY feed_version_id,pattern_id,kind,target_id,pattern_sequence) AS best_m
             FROM distances
-        ), alternatives AS (
-            SELECT feed_version_id,pattern_id,kind,target_id,pattern_sequence,
-                max(along_m)-min(along_m)>25 AS ambiguous
-            FROM ranked WHERE lateral_m<=best_m+5
-            GROUP BY feed_version_id,pattern_id,kind,target_id,pattern_sequence
         ), located AS (
-            SELECT DISTINCT ON (r.feed_version_id,r.pattern_id,r.kind,r.target_id,r.pattern_sequence) r.*,a.ambiguous
-            FROM ranked r JOIN alternatives a ON a.feed_version_id=r.feed_version_id AND a.pattern_id=r.pattern_id
-                AND a.kind=r.kind AND a.target_id=r.target_id AND a.pattern_sequence IS NOT DISTINCT FROM r.pattern_sequence
+            SELECT DISTINCT ON (r.feed_version_id,r.pattern_id,r.kind,r.target_id,r.pattern_sequence) r.*,
+                max(r.along_m) OVER target-min(r.along_m) OVER target>25 AS ambiguous
+            FROM ranked r WHERE r.lateral_m<=r.best_m+5
+            WINDOW target AS (PARTITION BY r.feed_version_id,r.pattern_id,r.kind,r.target_id,r.pattern_sequence)
             ORDER BY r.feed_version_id,r.pattern_id,r.kind,r.target_id,r.pattern_sequence,r.lateral_m,r.segment_index
         )
         SELECT l.target_id AS n,l.feed_version_id,l.pattern_id,p.gtfs_direction_id,l.along_m,l.lateral_m,l.ambiguous,l.segment_index,
