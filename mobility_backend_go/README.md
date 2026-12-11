@@ -1,3 +1,7 @@
+# Laravel Go · Open Transit
+
+Consulte o [guia do backend principal](../BACKEND_GO.md) para a arquitetura, o Compose, a configuração e os contratos HTTP. O módulo `docker/compose.backend-go.yml` usa `dockerfiles/backend-go.Dockerfile` com contexto na raiz e publica a API em `http://127.0.0.1:8000`.
+
 <p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
 
 ## About Laravel
@@ -53,6 +57,8 @@ O Laravel PHP precisa aplicar HMAC-SHA256 à senha com a mesma chave decodificad
 Execute `go test ./services ./tests/feature -run 'TestPasswords|TestPasswordPepperRequiredAtStartup'` para validar a política com fixtures sintéticas. O teste cruzado de formato requer PHP CLI com Argon2id.
 
 `TestPasswordAuthArgon2idHTTP` e `TestSanctumPHPGoInteroperability` usam bancos PostgreSQL descartáveis separados, com as tabelas de usuários e tokens. Configure `SANCTUM_FIXTURE_SOCKET` com o diretório do socket Unix local (`/tmp/open-transit-sanctum.*`, porta 55461) e `SANCTUM_FIXTURE_DB` com o nome do banco de cada execução (prefixo `sanctum_fixture_`). O teste Sanctum também precisa da extensão SQLite para a fixture em memória e de `SANCTUM_PHP_VENDOR` apontando para as dependências PHP do lockfile. Os testes usam um pepper sintético próprio.
+
+Os testes `TestTheAPIReportsLaravelsVersion` e `TestTheWelcomePageRenders` também precisam de PostgreSQL descartável. O helper `laraveltest.RefreshDatabase` usa `DATABASE_URL` e prepara a base de teste. As fixtures locais do catálogo do Studio, dos percursos e do progresso usam, respectivamente, `OPE68_FIXTURE_SOCKET`, `OPE68_JOURNEY_FIXTURE_SOCKET` e `OPE68_PROGRESS_FIXTURE_SOCKET`. Essas suítes exigem um ambiente de testes aprovado e separado da infraestrutura operacional.
 
 ## Code of Conduct
 

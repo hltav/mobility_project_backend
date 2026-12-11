@@ -1,5 +1,7 @@
 # 🔴 Backend - Documentação Completa
 
+> Documentação histórica do Laravel PHP, mantido no perfil `legacy` de `docker/compose.backend-php.yml`, com build em `dockerfiles/backend-php.Dockerfile`. O perfil publica o PHP em `http://localhost:8001`, com porta interna `8000`. A configuração legada de callback do Google aponta para `http://localhost:8001/api/auth/google/callback`. Consulte [BACKEND_GO.md](BACKEND_GO.md) para a API principal e o [README](README.md) para a execução atual.
+
 > **Urban Mobility API** — API RESTful robusta construída com Laravel 11 para gerenciar usuários, autenticação e acesso a dados de transporte público de São Paulo em tempo real.
 
 ---
@@ -319,15 +321,15 @@ npm install
 npm run build
 
 # 8. Iniciar servidor de desenvolvimento
-php artisan serve
-# Acessível em http://localhost:8000
+php artisan serve --port=8001
+# Acessível em http://localhost:8001
 ```
 
 ### Desenvolvimento com Watch
 
 ```bash
 # Terminal 1: Servidor Laravel
-php artisan serve
+php artisan serve --port=8001
 
 # Terminal 2: Queue worker (processa jobs)
 php artisan queue:listen --tries=1 --timeout=0
@@ -338,8 +340,8 @@ php artisan pail
 # Terminal 4: Vite (rebuilda assets)
 npm run dev
 
-# OU tudo junto:
-npm run dev  # Usa concurrently
+# OU tudo junto pelo script Composer:
+SERVER_PORT=8001 composer run dev
 ```
 
 ---
@@ -414,7 +416,7 @@ APP_NAME=mobility_project
 APP_ENV=local                    # local, production
 APP_DEBUG=true                   # true em dev, false em prod
 APP_KEY=base64:...              # Gerado com php artisan key:generate
-APP_URL=http://localhost:8000
+APP_URL=http://localhost:8001
 
 # ===== DATABASE =====
 DB_CONNECTION=mysql
@@ -442,14 +444,14 @@ QUEUE_CONNECTION=database        # database, redis, sync
 # ===== AUTENTICAÇÃO SOCIAL =====
 GOOGLE_CLIENT_ID=your_client_id
 GOOGLE_CLIENT_SECRET=your_secret
-GOOGLE_REDIRECT_URI=http://localhost:8000/api/auth/google/callback
+GOOGLE_REDIRECT_URI=http://localhost:8001/api/auth/google/callback
 
 # ===== EXTERNAL API =====
 SPTRANS_API_TOKEN=your_sptrans_token
 GOOGLE_MAPS_KEY=your_google_maps_key
 
 # ===== URLS =====
-LARAVEL_URL=http://localhost:8000
+LARAVEL_URL=http://localhost:8001
 PROCESSOR_URL=http://localhost:3000    # URL do Go Processor
 
 # ===== MAIL (opcional) =====

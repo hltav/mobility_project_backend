@@ -1,15 +1,12 @@
-name: open-transit-backend-go
-
 services:
   backend-go:
-    profiles: [backend-go]
-
     build:
-      context: ./mobility_backend_go
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: dockerfiles/backend-go.Dockerfile
+      target: runtime
 
     ports:
-      - "${BACKEND_GO_BIND_ADDRESS:-127.0.0.1}:${BACKEND_GO_PORT:-8001}:8000"
+      - "${BACKEND_GO_BIND_ADDRESS:-127.0.0.1}:${BACKEND_GO_PORT:-8000}:8000"
 
     environment:
       # Application
@@ -17,7 +14,7 @@ services:
       APP_ENV: "${BACKEND_GO_APP_ENV:-production}"
       APP_DEBUG: "${BACKEND_GO_APP_DEBUG:-false}"
       APP_KEY: "${BACKEND_GO_APP_KEY:-}"
-      APP_URL: "${BACKEND_GO_APP_URL:-http://127.0.0.1:8001}"
+      APP_URL: "${BACKEND_GO_APP_URL:-http://127.0.0.1:8000}"
 
       # HTTP server
       SERVER_HOST: 0.0.0.0
@@ -52,7 +49,7 @@ services:
 
       # GTFS
       GTFS_PREVIEW_ENABLED: "${BACKEND_GO_GTFS_PREVIEW_ENABLED:-false}"
-      GTFS_STUDIO_ENABLED: "${BACKEND_GO_GTFS_STUDIO_ENABLED:-false}"
+      GTFS_STUDIO_ENABLED: "${BACKEND_GO_GTFS_STUDIO_ENABLED:-${GTFS_STUDIO_ENABLED:-false}}"
       GTFS_STUDIO_ADMIN_IDS: "${BACKEND_GO_GTFS_STUDIO_ADMIN_IDS:-}"
 
       # Runtime
@@ -60,6 +57,14 @@ services:
       CACHE_STORE: memory
       QUEUE_CONNECTION: sync
       OTEL_SDK_DISABLED: "${BACKEND_GO_OTEL_SDK_DISABLED:-true}"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      processor:
+        condition: service_started
 
     init: true
     stop_grace_period: 15s
@@ -73,12 +78,3 @@ services:
     networks:
       - mobility
       - postgresql
-
-networks:
-  mobility:
-    name: "${BACKEND_GO_MOBILITY_NETWORK:-mobility_project_mobility}"
-    external: true
-
-  postgresql:
-    name: "${BACKEND_GO_POSTGRESQL_NETWORK:-mobility_project_postgresql}"
-    external: true
