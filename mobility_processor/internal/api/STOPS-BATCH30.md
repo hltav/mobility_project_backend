@@ -50,11 +50,7 @@ read -rs -p 'Token administrativo existente: ' PROCESSOR_ADMIN_TOKEN
 printf '\n'
 export PROCESSOR_ADMIN_TOKEN
 
-compose=(docker compose -f docker-compose.yml -f docker-compose.infra.yml -f docker-compose.gtfs-local.yml)
-# Preservar os overrides já utilizados no ambiente, por exemplo:
-# compose+=(-f docker-compose.predictions-local.yml)
-# compose+=(-f docker-compose.catalog-local.yml)
-compose+=(-f docker-compose.stops-batch-local.yml)
+compose=(docker compose)
 "${compose[@]}" build processor
 "${compose[@]}" up -d --no-deps processor
 

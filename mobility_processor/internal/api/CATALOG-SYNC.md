@@ -56,10 +56,7 @@ read -rs -p 'Token administrativo (mínimo 32 caracteres): ' PROCESSOR_ADMIN_TOK
 printf '\n'
 export PROCESSOR_ADMIN_TOKEN
 
-compose=(docker compose -f docker-compose.yml -f docker-compose.infra.yml -f docker-compose.gtfs-local.yml)
-# Se este override já estiver em uso, preservá-lo:
-# compose+=(-f docker-compose.predictions-local.yml)
-compose+=(-f docker-compose.catalog-local.yml)
+compose=(docker compose)
 
 # Somente o Processor principal; nenhum container auxiliar ou binário separado.
 "${compose[@]}" build processor

@@ -1,5 +1,7 @@
 # OPE-39 — Materializar a cadeia de referências para ETA
 
+> Registro histórico. Os comandos Docker desta etapa são obsoletos. Consulte o [guia atual](../README.md) e a [operação do Processor](../PROCESSOR.md).
+
 Procedimento manual, não executado pelo Codex. Escopo inicial: linha 736,
 CL 33859/SL 2, feed 1/pattern 618. Os números são parâmetros deste piloto;
 writer, resolvedor e SQL de confirmação continuam genéricos.

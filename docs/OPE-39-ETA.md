@@ -1,5 +1,7 @@
 # OPE-39 — Resolver referências existentes e entregar ETA oficial
 
+> Registro histórico. Os comandos Docker desta etapa são obsoletos. Consulte o [guia atual](../README.md) e a [operação do Processor](../PROCESSOR.md).
+
 ## Diagnóstico e implementação genérica
 
 `VehicleProgressService` inicializa ETA com

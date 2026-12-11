@@ -1,5 +1,7 @@
 # Contratos observados do Laravel
 
+A API principal roda em Laravel Go em `http://127.0.0.1:8000`. Para configurar o proxy do Angular e a conta administrativa, consulte o [README do Admin](../README.md). Os registros abaixo descrevem os contratos e verificações de suas respectivas etapas.
+
 Contratos da implementação Laravel e Go lida na branch OPE-39. As rotas administrativas do GTFS Studio estão restritas a ambientes locais e de teste.
 
 ## Autenticação administrativa
@@ -107,7 +109,7 @@ O processor grava a observação com horário no Valkey. O endpoint de progresso
 
 - Enviar `Accept: application/json` e token de usuário via `Authorization: Bearer …` para `auth:sanctum`. A autenticação existente usa `POST /api/auth/login` com e-mail e senha e devolve `data.user` e `data.token`. `POST /api/auth/logout` exige Sanctum.
 - O Laravel exige `GTFS_STUDIO_ENABLED=true`, ambiente `local` ou `testing` e ID do usuário em `GTFS_STUDIO_ADMIN_IDS`. O próprio Laravel determina o `actor` e encaminha ao processor com credencial interna de pelo menos 32 caracteres. O Angular usa exclusivamente a URL Laravel.
-- O Compose local habilita Laravel e processor, exige a lista administrativa e a credencial interna e monta `GTFS_STUDIO_SOURCE_DIR` somente para leitura. O processor depende de PostgreSQL/PostGIS, tabelas de jobs e derivação e publicação SPTrans ativa. A submissão exige o diretório original normalizado.
+- O Compose usa as opções administrativas do ambiente local e monta `GTFS_STUDIO_SOURCE_DIR` somente para leitura. O processor depende de PostgreSQL/PostGIS, tabelas de jobs e derivação e publicação SPTrans ativa. A submissão exige o diretório original normalizado.
 - O catálogo cobre SPTrans. O processor limita requisições concorrentes do Studio a quatro, aceita um job de normalização ativo e usa estados `running`, `succeeded` e `failed`. A prévia não altera o feed. Os resultados de normalização permanecem experimentais e sujeitos à confirmação GPS. Respostas encaminhadas usam `Cache-Control: no-store`.
 
 ## Erros observados

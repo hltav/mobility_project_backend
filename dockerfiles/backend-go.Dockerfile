@@ -3,10 +3,10 @@ FROM golang:1.27.0-alpine AS build
 WORKDIR /src
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 
-COPY go.mod go.sum ./
+COPY mobility_backend_go/go.mod mobility_backend_go/go.sum ./
 RUN go mod download
 
-COPY . .
+COPY mobility_backend_go/ ./
 RUN go build -mod=readonly -buildvcs=false -trimpath -o /out/mobility-backend-go .
 
 FROM alpine:3.24 AS runtime
@@ -18,7 +18,7 @@ RUN mkdir -p storage/app/private storage/app/public storage/framework/sessions s
     && chown -R 65532:65532 storage
 
 ENV APP_ENV=production \
-    APP_URL=http://127.0.0.1:8001 \
+    APP_URL=http://127.0.0.1:8000 \
     SERVER_HOST=0.0.0.0 \
     SERVER_PORT=8000 \
     SERVER_SHUTDOWN_TIMEOUT=10 \

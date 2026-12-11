@@ -9,26 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libpq-dev libon
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /workspace
 
-FROM node:20-alpine AS node-builder
-
-WORKDIR /var/www/html
-
-# Atualiza o npm dentro da imagem de build
-RUN npm install -g npm@10.9.4
-
-COPY package*.json vite.config.js ./
-COPY resources resources
-
-# Instala as dependências do frontend Laravel
-# Requer package-lock.json válido
-RUN npm ci --no-audit --no-fund
-
-# .dockerignore excludes runtime secrets from every stage, including this builder.
-COPY . .
-
-RUN npm run build
-
-FROM php:8.3-fpm
+FROM php:8.3-fpm AS php-dependencies
 
 # Install PhpRedis in the final PHP runtime, preserving the existing extensions.
 RUN apt-get update && apt-get install -y \
@@ -50,7 +31,7 @@ COPY --from=composer:latest /usr/bin/composer /usr/bin/composer
 
 WORKDIR /var/www/html
 
-COPY composer.json composer.lock ./
+COPY mobility_backend/composer.json mobility_backend/composer.lock ./
 
 RUN composer install \
     --prefer-dist \
@@ -58,10 +39,38 @@ RUN composer install \
     --no-interaction \
     --no-scripts
 
-COPY entrypoint.sh /entrypoint.sh
+FROM node:20-alpine AS node-builder
+
+WORKDIR /var/www/html
+
+# Atualiza o npm dentro da imagem de build
+RUN npm install -g npm@10.9.4
+
+COPY mobility_backend/package.json mobility_backend/package-lock.json mobility_backend/vite.config.js ./
+COPY mobility_backend/resources/ ./resources/
+
+# Instala as dependências do frontend Laravel
+# Requer package-lock.json válido
+RUN npm ci --no-audit --no-fund
+
+# Tailwind scans the pagination views shipped by Laravel.
+COPY --from=php-dependencies /var/www/html/vendor/laravel/framework/src/Illuminate/Pagination/resources/views/ ./vendor/laravel/framework/src/Illuminate/Pagination/resources/views/
+
+RUN npm run build
+
+FROM php-dependencies AS runtime
+
+COPY mobility_backend/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-COPY . .
+COPY mobility_backend/app/ ./app/
+COPY mobility_backend/bootstrap/ ./bootstrap/
+COPY mobility_backend/config/ ./config/
+COPY mobility_backend/database/ ./database/
+COPY mobility_backend/public/ ./public/
+COPY mobility_backend/resources/ ./resources/
+COPY mobility_backend/routes/ ./routes/
+COPY mobility_backend/artisan ./
 
 # Local runtime data/cache are excluded from the context; retain Laravel's dirs.
 RUN mkdir -p bootstrap/cache storage/app/private storage/app/public \

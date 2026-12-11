@@ -7,7 +7,8 @@ name: open-transit-tests
 x-php-tools: &php-tools
   profiles: [tools]
   build:
-    context: ./mobility_backend
+    context: ..
+    dockerfile: dockerfiles/backend-php.Dockerfile
     target: postgres-tools
   read_only: true
   user: "${TEST_LOCAL_UID:-1000}:${TEST_LOCAL_GID:-1000}"
@@ -16,21 +17,21 @@ x-php-tools: &php-tools
     - /tmp:rw,nosuid,nodev,size=256m
   volumes:
     # Selected paths only: do not expose the application's real .env or storage.
-    - ./mobility_backend/app:/workspace/app:ro
-    - ./mobility_backend/bootstrap/app.php:/workspace/bootstrap/app.php:ro
-    - ./mobility_backend/bootstrap/providers.php:/workspace/bootstrap/providers.php:ro
-    - ./mobility_backend/config:/workspace/config:ro
-    - ./mobility_backend/database:/workspace/database:ro
-    - ./mobility_backend/resources:/workspace/resources:ro
-    - ./mobility_backend/routes:/workspace/routes:ro
-    - ./mobility_backend/tests:/workspace/tests:ro
-    - ./mobility_backend/vendor:/workspace/vendor:ro
-    - ./mobility_backend/artisan:/workspace/artisan:ro
-    - ./mobility_backend/composer.json:/workspace/composer.json:ro
-    - ./mobility_backend/composer.lock:/workspace/composer.lock:ro
-    - ./mobility_backend/phpunit.postgresql.xml:/workspace/phpunit.postgresql.xml:ro
-    - ./mobility_backend/docker/postgresql-tools.sh:/workspace/docker/postgresql-tools.sh:ro
-    - ./mobility_backend/docker/check-test-cluster.php:/workspace/docker/check-test-cluster.php:ro
+    - ../mobility_backend/app:/workspace/app:ro
+    - ../mobility_backend/bootstrap/app.php:/workspace/bootstrap/app.php:ro
+    - ../mobility_backend/bootstrap/providers.php:/workspace/bootstrap/providers.php:ro
+    - ../mobility_backend/config:/workspace/config:ro
+    - ../mobility_backend/database:/workspace/database:ro
+    - ../mobility_backend/resources:/workspace/resources:ro
+    - ../mobility_backend/routes:/workspace/routes:ro
+    - ../mobility_backend/tests:/workspace/tests:ro
+    - ../mobility_backend/vendor:/workspace/vendor:ro
+    - ../mobility_backend/artisan:/workspace/artisan:ro
+    - ../mobility_backend/composer.json:/workspace/composer.json:ro
+    - ../mobility_backend/composer.lock:/workspace/composer.lock:ro
+    - ../mobility_backend/phpunit.postgresql.xml:/workspace/phpunit.postgresql.xml:ro
+    - ../mobility_backend/docker/postgresql-tools.sh:/workspace/docker/postgresql-tools.sh:ro
+    - ../mobility_backend/docker/check-test-cluster.php:/workspace/docker/check-test-cluster.php:ro
   environment: &php-environment
     APP_ENV: testing
     APP_DEBUG: "false"
@@ -120,19 +121,20 @@ services:
   processor-tests:
     profiles: [tools]
     build:
-      context: ./mobility_processor
+      context: ..
+      dockerfile: dockerfiles/processor.Dockerfile
       target: processor-tools
     read_only: true
     working_dir: /workspace
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,size=1g
     volumes:
-      - ./mobility_processor/cmd:/workspace/cmd:ro
-      - ./mobility_processor/internal:/workspace/internal:ro
-      - ./mobility_processor/sql:/workspace/sql:ro
-      - ./mobility_processor/go.mod:/workspace/go.mod:ro
-      - ./mobility_processor/go.sum:/workspace/go.sum:ro
-      - ./mobility_processor/docker/postgresql-tools.sh:/workspace/docker/postgresql-tools.sh:ro
+      - ../mobility_processor/cmd:/workspace/cmd:ro
+      - ../mobility_processor/internal:/workspace/internal:ro
+      - ../mobility_processor/sql:/workspace/sql:ro
+      - ../mobility_processor/go.mod:/workspace/go.mod:ro
+      - ../mobility_processor/go.sum:/workspace/go.sum:ro
+      - ../mobility_processor/docker/postgresql-tools.sh:/workspace/docker/postgresql-tools.sh:ro
     environment:
       DB_CONNECTION: pgsql
       PGSQL_URL: ""
