@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"go.laravel.com/validation"
@@ -76,13 +77,20 @@ func Line(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+
 	line, err := services.From(r).FindLineWithBuses(r, id)
+	if errors.Is(err, services.ErrBusPositionsUnavailable) {
+		return message(http.StatusServiceUnavailable, "Posições temporariamente indisponíveis.")
+	}
+
 	if err != nil {
 		return web.Fail(err)
 	}
+
 	if line == nil {
 		return message(http.StatusNotFound, "Linha não encontrada.")
 	}
+
 	return success("Linha recuperada com sucesso.", line)
 }
 
@@ -112,9 +120,15 @@ func BusPositions(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
+
 	buses, err := services.From(r).BusPositionsForLine(r, id)
+	if errors.Is(err, services.ErrBusPositionsUnavailable) {
+		return message(http.StatusServiceUnavailable, "Posições temporariamente indisponíveis.")
+	}
+
 	if err != nil {
 		return web.Fail(err)
 	}
+
 	return success("Posições recuperadas com sucesso.", buses)
 }

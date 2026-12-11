@@ -50,20 +50,22 @@ func (s *Services) SearchLines(ctx context.Context, term *string, page paginatio
 	}
 	return (repositories.Line{}).Search(ctx, term, page)
 }
-
 func (s *Services) FindLineWithBuses(ctx context.Context, lineID int64) (*LineWithBuses, error) {
 	line, err := (repositories.Line{}).FindByID(ctx, lineID)
 	if err != nil || line == nil {
 		return nil, err
 	}
-	buses, err := s.BusPositionsForLine(ctx, lineID)
+
+	buses, err := s.busPositionsForModel(ctx, line)
 	if err != nil {
 		return nil, err
 	}
+
 	converted, err := dto.LineFromModel(*line)
 	if err != nil {
 		return nil, err
 	}
+
 	return &LineWithBuses{Line: converted, Buses: buses}, nil
 }
 
@@ -72,21 +74,35 @@ func (s *Services) BusPositionsForLine(ctx context.Context, lineID int64) ([]dto
 	if err != nil {
 		return nil, err
 	}
+
+	return s.busPositionsForModel(ctx, line)
+}
+
+func (s *Services) busPositionsForModel(ctx context.Context, line *models.Line) ([]dto.Bus, error) {
 	if line == nil {
 		return []dto.Bus{}, nil
 	}
+
 	if line.SPTransID == nil {
 		return nil, errors.New("bus positions require sptrans_id")
 	}
-	raw := s.GetBusPositions(ctx, *line.SPTransID)
+
+	raw, err := s.GetBusPositions(ctx, *line.SPTransID)
+	if err != nil {
+		return nil, err
+	}
+
 	buses := make([]dto.Bus, 0, len(raw))
+
 	for _, observation := range raw {
 		bus, err := dto.BusFromProcessor(observation)
 		if err != nil {
 			return nil, err
 		}
+
 		buses = append(buses, bus)
 	}
+
 	return buses, nil
 }
 

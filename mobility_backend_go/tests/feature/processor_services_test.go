@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -10,30 +11,64 @@ import (
 	"app/services"
 )
 
-func TestServiceBusPositionsAndStudioKeepUpstreamResponseContract(t *testing.T) {
+func TestServiceBusPositionsSnapshotContract(t *testing.T) {
 	app := infrastructureApp(t, map[string]string{"PROCESSOR_URL": "http://processor.invalid:8080"})
+
 	fake := httpclienttest.New(app).PreventStrayRequests().
-		Respond("*/buses/30", httpclienttest.JSON(map[string]any{"buses": []any{map[string]string{"prefix": "18"}}}).WithStatus(503)).
-		Respond("*/buses/31", httpclienttest.FailedConnection()).
-		Respond("*/admin/gtfs/normalizations", httpclienttest.JSON(map[string]string{"reason": "conflict"}).WithStatus(409))
+		Respond("*/buses/30", httpclienttest.JSON(map[string]any{"buses": []any{map[string]string{"prefix": "18"}}})).
+		Respond("*/buses/31", httpclienttest.JSON(map[string]any{"buses": []any{}})).
+		Respond("*/buses/32", httpclienttest.JSON(map[string]any{"buses": []any{map[string]string{"prefix": "18"}}}).WithStatus(503)).
+		Respond("*/buses/33", httpclienttest.FailedConnection()).
+		Respond("*/buses/34", httpclienttest.JSON(map[string]string{"message": "missing snapshot"})).
+		Respond("*/buses/35", httpclienttest.JSON(map[string]any{"buses": nil})).
+		Respond("*/buses/36", httpclienttest.JSON(false))
+
 	ctx := app.Context()
 	svc := services.From(ctx)
-	if got := svc.GetBusPositions(ctx, 30); len(got) != 1 || string(got[0]) != `{"prefix":"18"}` {
-		t.Fatalf("positions with upstream HTTP error = %s", got)
+
+	got, err := svc.GetBusPositions(ctx, 30)
+	if err != nil || len(got) != 1 || string(got[0]) != `{"prefix":"18"}` {
+		t.Fatalf("valid snapshot = %v, error = %v", got, err)
 	}
-	if got := svc.GetBusPositions(ctx, 31); len(got) != 0 || got == nil {
-		t.Fatalf("transport failure must produce an empty array, got %v", got)
+
+	got, err = svc.GetBusPositions(ctx, 31)
+	if err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty snapshot = %v, error = %v", got, err)
 	}
+
+	for _, id := range []int64{32, 33, 34, 35, 36} {
+		got, err := svc.GetBusPositions(ctx, id)
+
+		if !errors.Is(err, services.ErrBusPositionsUnavailable) || got != nil {
+			t.Errorf("line %d: expected unavailable snapshot, got %v, error = %v", id, got, err)
+		}
+	}
+
+	fake.AssertSentCount(7)
+}
+
+func TestServiceStudioPreservesUpstreamResponseContract(t *testing.T) {
+	app := infrastructureApp(t, map[string]string{"PROCESSOR_URL": "http://processor.invalid:8080"})
+
+	fake := httpclienttest.New(app).PreventStrayRequests().
+		Respond("*/admin/gtfs/normalizations", httpclienttest.JSON(map[string]string{"reason": "conflict"}).WithStatus(409))
+
+	ctx := app.Context()
+	svc := services.From(ctx)
+
 	response, err := svc.GTFSStudioRequest(ctx, http.MethodPost, "/normalizations", "test-token", json.RawMessage(`{"draft":1}`))
-	if err != nil || response.Status != 409 {
-		t.Fatalf("Studio status = %v, %v", response, err)
+	if err != nil || response == nil || response.Status != 409 {
+		t.Fatalf("Studio status = %v, error = %v", response, err)
 	}
+
 	fake.AssertSent(func(request *httpclienttest.Request) bool {
 		return request.URL == "http://processor.invalid:8080/admin/gtfs/normalizations" &&
-			request.Method == http.MethodPost && request.Header.Get("Authorization") == "Bearer test-token" &&
+			request.Method == http.MethodPost &&
+			request.Header.Get("Authorization") == "Bearer test-token" &&
 			string(request.Body) == `{"draft":1}`
 	})
-	fake.AssertSentCount(3)
+
+	fake.AssertSentCount(1)
 }
 
 func TestServiceNearbyStopsDelegatesCoordinatesWithPHPDefaults(t *testing.T) {

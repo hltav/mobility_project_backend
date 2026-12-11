@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -29,11 +30,41 @@ func (s *Services) GTFSStudioRequest(ctx context.Context, method, path, token st
 	return processorResponse(client.Send(ctx, method, "/admin/gtfs"+path))
 }
 
-func (s *Services) GetBusPositions(ctx context.Context, sptransID int64) []json.RawMessage {
-	result := processorJSON[struct {
+var ErrBusPositionsUnavailable = errors.New(
+	"bus positions temporarily unavailable",
+)
+
+func (s *Services) GetBusPositions(ctx context.Context, sptransID int64) ([]json.RawMessage, error) {
+	path := "/buses/" + strconv.FormatInt(sptransID, 10)
+	response, err := processorResponse(
+		s.Processor.ConnectTimeout(1*time.Second).Timeout(3*time.Second).Send(ctx, http.MethodGet, path),
+	)
+
+	if err != nil {
+		return nil, fmt.Errorf("%w: processor request failed: %v", ErrBusPositionsUnavailable, err)
+	}
+
+	if response == nil {
+		return nil, ErrBusPositionsUnavailable
+	}
+
+	if response.Status != http.StatusOK {
+		return nil, fmt.Errorf("%w: processor HTTP %d", ErrBusPositionsUnavailable, response.Status)
+	}
+
+	var result struct {
 		Buses []json.RawMessage `json:"buses"`
-	}](ctx, s.Processor, http.MethodGet, "/buses/"+strconv.FormatInt(sptransID, 10))
-	return processorList(result.Buses)
+	}
+
+	if err := json.Unmarshal(response.Body, &result); err != nil {
+		return nil, fmt.Errorf("%w: invalid processor response", ErrBusPositionsUnavailable)
+	}
+
+	if result.Buses == nil {
+		return nil, fmt.Errorf("%w: missing buses snapshot", ErrBusPositionsUnavailable)
+	}
+
+	return result.Buses, nil
 }
 
 func (s *Services) Geocode(ctx context.Context, address string) *Coordinates {
