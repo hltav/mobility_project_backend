@@ -16,7 +16,7 @@ import { identifiesPattern, isCurrentMapping, mappingStatus, patternMappingLabel
 import { type MappingChange, PatternReview, type ReviewPattern } from './pattern-review';
 import type { VehiclePosition } from './vehicle-evidence';
 import { NormalizationJobs } from './normalization-jobs';
-import { lineSearchText, type LineCatalogProgress, OperationalLineCatalog } from './operational-line-catalog';
+import { lineSearchText, type LineCatalog, OperationalLineCatalog } from './operational-line-catalog';
 
 type PatternChoice =
   | { kind: 'original'; key: string; data: GtfsPattern }
@@ -83,7 +83,7 @@ export class GtfsStudio {
   protected readonly marks = computed(() => this.editor()?.marks() ?? this.emptyMarks);
   protected readonly traces = computed(() => this.editor()?.traces() ?? this.emptyTraces);
 
-  protected readonly lineCatalog = signal<LineCatalogProgress | null>(null);
+  protected readonly lineCatalog = signal<LineCatalog | null>(null);
   protected readonly loadingLines = signal(false);
   protected readonly lineCatalogError = signal('');
   protected readonly lineFilter = signal('');
@@ -198,22 +198,22 @@ export class GtfsStudio {
     if (this.loadingLines()) return;
     this.lineCatalogError.set('');
     this.loadingLines.set(true);
+    this.lineCatalog.set(null);
     this.operationalCatalog.load().pipe(takeUntilDestroyed(this.destroy)).subscribe({
-      next: (catalog) => this.lineCatalog.set(catalog),
-      complete: () => {
-        this.loadingLines.set(false);
-        const catalog = this.lineCatalog();
-        if (catalog && catalog.loadedRecords !== catalog.total) {
+      next: (catalog) => {
+        this.lineCatalog.set(catalog);
+        if (catalog.loadedRecords !== catalog.total) {
           this.lineCatalogError.set('A quantidade de registros recebidos diverge do total informado. Atualize o catálogo.');
+        } else if (catalog.hasDuplicates) {
+          this.lineCatalogError.set('O catálogo contém registros duplicados. Atualize o catálogo.');
         }
       },
+      complete: () => this.loadingLines.set(false),
       error: (error: unknown) => {
         this.loadingLines.set(false);
-        const partial = !!this.lineCatalog()?.lines.length;
-        const reason = error instanceof HttpErrorResponse && error.status === 429
+        this.lineCatalogError.set(error instanceof HttpErrorResponse && error.status === 429
           ? 'Limite de consultas atingido. Tente novamente em instantes.'
-          : 'Falha ao carregar o catálogo de linhas.';
-        this.lineCatalogError.set(reason + (partial ? ' A lista exibida está incompleta.' : ''));
+          : 'Falha ao carregar o catálogo de linhas.');
       },
     });
   }

@@ -1,0 +1,84 @@
+name: open-transit-backend-go
+
+services:
+  backend-go:
+    profiles: [backend-go]
+
+    build:
+      context: ./mobility_backend_go
+      dockerfile: Dockerfile
+
+    ports:
+      - "${BACKEND_GO_BIND_ADDRESS:-127.0.0.1}:${BACKEND_GO_PORT:-8001}:8000"
+
+    environment:
+      # Application
+      APP_NAME: Open Transit
+      APP_ENV: "${BACKEND_GO_APP_ENV:-production}"
+      APP_DEBUG: "${BACKEND_GO_APP_DEBUG:-false}"
+      APP_KEY: "${BACKEND_GO_APP_KEY:-}"
+      APP_URL: "${BACKEND_GO_APP_URL:-http://127.0.0.1:8001}"
+
+      # HTTP server
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "8000"
+      SERVER_SHUTDOWN_TIMEOUT: "10"
+
+      # PostgreSQL / PostGIS
+      # Reuse the existing Open Transit environment contract.
+      DATABASE_URL: "postgres://${PGSQL_USERNAME:?}:${PGSQL_PASSWORD:?}@${PGSQL_HOST:?}:${PGSQL_PORT:?}/${PGSQL_DATABASE:?}?sslmode=disable"
+      DB_MAX_CONNECTIONS: "${BACKEND_GO_DB_MAX_CONNECTIONS:-10}"
+
+      # Valkey
+      REDIS_URL: "${BACKEND_GO_REDIS_URL:-redis://${VALKEY_HOST:-valkey}:${VALKEY_PORT:-6379}}"
+      REDIS_DB: "${BACKEND_GO_REDIS_DB:-0}"
+      REDIS_CACHE_DB: "${BACKEND_GO_REDIS_CACHE_DB:-1}"
+
+      # Existing Go Processor
+      PROCESSOR_URL: "${BACKEND_GO_PROCESSOR_URL:-http://processor:8080}"
+      PROCESSOR_ADMIN_TOKEN: "${PROCESSOR_ADMIN_TOKEN:-}"
+      PROCESSOR_CONNECT_TIMEOUT: "${BACKEND_GO_PROCESSOR_CONNECT_TIMEOUT:-2s}"
+      PROCESSOR_HTTP_TIMEOUT: "${BACKEND_GO_PROCESSOR_HTTP_TIMEOUT:-5s}"
+
+      # Authentication
+      PASSWORD_PEPPER: "${BACKEND_GO_PASSWORD_PEPPER:?Set BACKEND_GO_PASSWORD_PEPPER}"
+      ARGON2ID_MEMORY_KIB: "${BACKEND_GO_ARGON2ID_MEMORY_KIB:-32768}"
+      ARGON2ID_ITERATIONS: "${BACKEND_GO_ARGON2ID_ITERATIONS:-3}"
+      ARGON2ID_PARALLELISM: "${BACKEND_GO_ARGON2ID_PARALLELISM:-1}"
+      ARGON2ID_SALT_BYTES: "${BACKEND_GO_ARGON2ID_SALT_BYTES:-16}"
+      ARGON2ID_HASH_BYTES: "${BACKEND_GO_ARGON2ID_HASH_BYTES:-32}"
+      ARGON2ID_MAX_CONCURRENT: "${BACKEND_GO_ARGON2ID_MAX_CONCURRENT:-2}"
+      SANCTUM_TOKEN_PREFIX: "${BACKEND_GO_SANCTUM_TOKEN_PREFIX:-}"
+
+      # GTFS
+      GTFS_PREVIEW_ENABLED: "${BACKEND_GO_GTFS_PREVIEW_ENABLED:-false}"
+      GTFS_STUDIO_ENABLED: "${BACKEND_GO_GTFS_STUDIO_ENABLED:-false}"
+      GTFS_STUDIO_ADMIN_IDS: "${BACKEND_GO_GTFS_STUDIO_ADMIN_IDS:-}"
+
+      # Runtime
+      SESSION_DRIVER: memory
+      CACHE_STORE: memory
+      QUEUE_CONNECTION: sync
+      OTEL_SDK_DISABLED: "${BACKEND_GO_OTEL_SDK_DISABLED:-true}"
+
+    init: true
+    stop_grace_period: 15s
+
+    cap_drop:
+      - ALL
+
+    security_opt:
+      - no-new-privileges:true
+
+    networks:
+      - mobility
+      - postgresql
+
+networks:
+  mobility:
+    name: "${BACKEND_GO_MOBILITY_NETWORK:-mobility_project_mobility}"
+    external: true
+
+  postgresql:
+    name: "${BACKEND_GO_POSTGRESQL_NETWORK:-mobility_project_postgresql}"
+    external: true

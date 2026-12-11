@@ -1,0 +1,1 @@
+DROP FUNCTION gtfs.prepare_pattern_geometry(bigint, bigint);

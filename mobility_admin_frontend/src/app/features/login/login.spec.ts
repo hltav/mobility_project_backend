@@ -161,9 +161,9 @@ test('revalida o token restaurado e encerra a sessão se uma operação recebe 4
   probe.flush({ data: [] });
   const harness = await navigation;
   expect(TestBed.inject(Router).url).toBe('/gtfs-studio');
-  const lines = http.expectOne((request) => request.url === '/api/lines');
+  const lines = http.expectOne('/api/v1/admin/gtfs/catalog/lines');
   expect(lines.request.headers.get('Authorization')).toBe('Bearer ' + token);
-  lines.flush({ data: { current_page: 1, last_page: 1, total: 0, data: [] } });
+  lines.flush({ data: { total: 0, records: [] } });
 
   const result = firstValueFrom(TestBed.inject(GtfsStudioApi).history());
   http.expectOne(probeUrl).flush({}, { status: 401, statusText: 'Unauthorized' });

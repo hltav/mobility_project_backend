@@ -228,6 +228,13 @@ func (s *Service) persist(ctx context.Context, conn *sql.Conn, p preview, actor 
 	if err != nil {
 		return 0, nil, "persistence_failed", err
 	}
+	if err := prepareFeedGeometry(
+		ctx,
+		conn,
+		result.FeedVersionID,
+	); err != nil {
+		return 0, nil, "geometry_preparation_failed", err
+	}
 	return result.FeedVersionID, patterns, "", nil
 }
 
