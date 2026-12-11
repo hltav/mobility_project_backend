@@ -1,26 +1,24 @@
 import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
-import { EMPTY, expand, map, scan } from 'rxjs';
+import { map } from 'rxjs';
 import * as z from 'zod';
-import { LARAVEL_API_BASE, operationalLinesUrl } from '../../core/api.config';
+import { LARAVEL_API_BASE, operationalLineCatalogUrl } from '../../core/api.config';
 
 const id = z.int().positive();
 const operationalRecord = z.object({
   id,
   code: z.string().min(1),
-  name: z.string().nullable().optional(),
+  name: z.string().nullable(),
   origin: z.string().nullable(),
   destination: z.string().nullable(),
-  provider: z.string().min(1).nullish(),
-  sptrans_id: id.nullish(),
-  feed_source_id: id.nullish(),
+  provider: z.string().min(1).nullable(),
+  sptrans_id: id.nullable(),
+  feed_source_id: id.nullable(),
 });
-const pageEnvelope = z.object({
+const catalogEnvelope = z.object({
   data: z.object({
-    current_page: id,
-    last_page: id,
     total: z.int().nonnegative(),
-    data: z.array(operationalRecord),
+    records: z.array(operationalRecord),
   }),
 });
 
@@ -34,11 +32,10 @@ export interface PublicLine {
   readonly operationalIds: ReadonlySet<number>;
 }
 
-export interface LineCatalogProgress {
-  readonly page: number;
-  readonly lastPage: number;
+export interface LineCatalog {
   readonly total: number;
   readonly loadedRecords: number;
+  readonly hasDuplicates: boolean;
   readonly lines: readonly PublicLine[];
 }
 
@@ -91,32 +88,21 @@ function endpointCount(record: OperationalRecord): number {
 @Injectable({ providedIn: 'root' })
 export class OperationalLineCatalog {
   private readonly http = inject(HttpClient);
-  private readonly url = operationalLinesUrl(inject(LARAVEL_API_BASE));
+  private readonly url = operationalLineCatalogUrl(inject(LARAVEL_API_BASE));
 
   load() {
-    return this.readPage(1).pipe(
-      expand((page) => page.current_page < page.last_page ? this.readPage(page.current_page + 1) : EMPTY),
-      scan((state, page) => {
-        const records = new Map(state.records);
-        for (const record of page.data) records.set(record.id, record);
-        return { page: page.current_page, lastPage: page.last_page, total: page.total, records };
-      }, { page: 0, lastPage: 0, total: 0, records: new Map<number, OperationalRecord>() }),
-      map(({ page, lastPage, total, records }): LineCatalogProgress => ({
-        page, lastPage, total, loadedRecords: records.size, lines: groupPublicLines(records),
-      })),
-    );
-  }
-
-  private readPage(page: number) {
-    // Catalog scope belongs to this request once Laravel exposes a municipality filter.
     return this.http.get<unknown>(this.url, {
-      params: { page, per_page: 100 },
       headers: { Accept: 'application/json' },
       timeout: 20000,
-    }).pipe(map((response) => {
-      const result = pageEnvelope.parse(response).data;
-      if (result.current_page !== page) throw new Error('Página do catálogo incompatível com a solicitação.');
-      return result;
+    }).pipe(map((response): LineCatalog => {
+      const { total, records } = catalogEnvelope.parse(response).data;
+      const unique = new Map(records.map((record) => [record.id, record]));
+      return {
+        total,
+        loadedRecords: unique.size,
+        hasDuplicates: unique.size !== records.length,
+        lines: groupPublicLines(unique),
+      };
     }));
   }
 }

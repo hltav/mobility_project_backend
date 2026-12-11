@@ -58,7 +58,7 @@ func TestStudioFailedJobRetryKeepsIdentityAndFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s-%d", t.Name(), time.Now().UnixNano()))))
+	hash := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%s-%d", t.Name(), time.Now().UnixNano())))
 	id, err := startAttempt(ctx, tx, hash, "71", `{"code":"fixture"}`)
 	if err != nil {
 		t.Fatal(err)

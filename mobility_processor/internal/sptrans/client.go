@@ -130,9 +130,44 @@ type BusPosition struct {
 }
 
 // GetBusPositionsByLine retorna as posições dos ônibus de uma linha.
-func (c *Client) GetBusPositionsByLine(sptransLineID int) ([]BusPosition, error) {
-	q := url.Values{"codigoLinha": {fmt.Sprintf("%d", sptransLineID)}}
-	body, err := c.get("/Posicao/Linha", q)
+func (c *Client) GetBusPositionsByLine(
+	sptransLineID int,
+) ([]BusPosition, error) {
+	return c.GetBusPositionsByLineContext(
+		context.Background(),
+		sptransLineID,
+	)
+}
+
+func (c *Client) GetBusPositionsByLineContext(
+	ctx context.Context,
+	sptransLineID int,
+) ([]BusPosition, error) {
+	if sptransLineID <= 0 {
+		return nil, fmt.Errorf("invalid sptrans line id")
+	}
+
+	if err := c.authenticateContext(ctx, false); err != nil {
+		return nil, err
+	}
+
+	q := url.Values{
+		"codigoLinha": {fmt.Sprintf("%d", sptransLineID)},
+	}
+
+	endpoint := baseURL + "/Posicao/Linha?" + q.Encode()
+
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		endpoint,
+		nil,
+	)
+	if err != nil {
+		return nil, apiFailure(ErrTransport, 0, nil)
+	}
+
+	body, err := c.responseBody(ctx, req, ErrTransport)
 	if err != nil {
 		return nil, err
 	}
@@ -146,11 +181,19 @@ func (c *Client) GetBusPositionsByLine(sptransLineID int) ([]BusPosition, error)
 			Px float64 `json:"px"`
 		} `json:"vs"`
 	}
+
 	if err := json.Unmarshal(body, &data); err != nil {
 		return nil, fmt.Errorf("decode posições: %w", err)
 	}
 
+	if data.Vehicles == nil {
+		return nil, apiFailure(
+			ErrIncompleteResponse, 0, nil,
+		)
+	}
+
 	result := make([]BusPosition, 0, len(data.Vehicles))
+
 	for _, v := range data.Vehicles {
 		result = append(result, BusPosition{
 			Prefix:     v.P,
@@ -160,6 +203,7 @@ func (c *Client) GetBusPositionsByLine(sptransLineID int) ([]BusPosition, error)
 			Longitude:  v.Px,
 		})
 	}
+
 	return result, nil
 }
 

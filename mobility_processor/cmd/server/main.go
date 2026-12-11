@@ -17,6 +17,7 @@ import (
 	"mobility_processor/internal/database"
 	"mobility_processor/internal/gtfsstudio"
 	"mobility_processor/internal/lines"
+	"mobility_processor/internal/positions"
 	"mobility_processor/internal/predictions"
 	"mobility_processor/internal/sptrans"
 	"mobility_processor/internal/stops"
@@ -91,6 +92,37 @@ func main() {
 			log.Printf("[predictions] demand worker enabled (refresh ahead=%s, refresh interval=%s)", options.RefreshAhead, options.RefreshInterval)
 		}
 	}
+	positionCollector, err := positions.NewCollector(
+		sptransClient,
+		valkeyClient,
+	)
+	if err != nil {
+		log.Fatal("[positions] invalid collector configuration")
+	}
+
+	positionWorker, err := positions.NewDemandWorker(
+		positionCollector,
+	)
+	if err != nil {
+		log.Fatal("[positions] invalid worker configuration")
+	}
+
+	handler.SetPositionDemandRecorder(positionWorker)
+
+	positionsDone := make(chan struct{})
+
+	go func() {
+		defer close(positionsDone)
+		positionWorker.Run(ctx)
+	}()
+
+	defer func() {
+		stop()
+		<-positionsDone
+	}()
+
+	log.Print("[positions] demand worker started")
+
 	handler.RegisterRoutes(mux)
 	if os.Getenv("GTFS_STUDIO_ENABLED") == "true" {
 		gtfsstudio.New(ctx, db, os.Getenv("GTFS_STUDIO_SOURCE_DIR")).Register(mux, handler.AuthorizeGTFSStudio)
