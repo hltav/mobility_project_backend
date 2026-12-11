@@ -26,8 +26,7 @@
     @if (catalog.lines.length) {
       <p class="section-text">
         {{ catalog.lines.length }} {{ catalog.lines.length === 1 ? 'linha pública' : 'linhas públicas' }}
-        {{ loadingLines() || lineCatalogError() ? 'na lista parcial' : 'no catálogo' }}
-        @if (loadingLines()) { · Carregando páginas ({{ catalog.page }}/{{ catalog.lastPage }}) }
+        {{ catalog.loadedRecords !== catalog.total ? 'na lista parcial' : 'no catálogo' }}
       </p>
     } @else if (!loadingLines() && !lineCatalogError()) {
       <p class="section-text" role="status">O catálogo de linhas está vazio.</p>

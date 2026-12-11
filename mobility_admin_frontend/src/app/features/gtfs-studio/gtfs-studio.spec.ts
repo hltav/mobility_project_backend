@@ -65,13 +65,11 @@ let root: HTMLElement;
 let http: HttpTestingController;
 let seededLines: boolean;
 
-const listingUrl = '/api/lines';
-const firstPage = [
+const listingUrl = '/api/v1/admin/gtfs/catalog/lines';
+const operationalRecords = [
   { id: 11, code, sptrans_id: 1234, origin: 'Bairro', destination: 'Centro' },
   { id: 21, code: '92B', origin: 'Praça', destination: null },
   { id: 71, code: '!', origin: null, destination: null },
-];
-const secondPage = [
   { id: 12, code, sptrans_id: 3210, origin: 'Centro', destination: 'Bairro' },
   { id: 14, code: '1014-10', sptrans_id: 35377, origin: 'Morro Doce', destination: 'CPTM Perus' },
   { id: 32, code: '8', origin: 'São Bento', destination: 'Parque' },
@@ -103,14 +101,18 @@ function query<T extends HTMLElement>(selector: string): T {
   return element;
 }
 
-function listingPage(page: number) {
-  return http.expectOne((request) => request.url === listingUrl && request.params.get('page') === String(page));
+function catalogEnvelope(records: readonly {
+  id: number; code: string; origin: string | null; destination: string | null;
+  provider?: string; sptrans_id?: number | null; feed_source_id?: number;
+}[], total = records.length) {
+  return { data: { total, records: records.map((record) => ({
+    name: null, provider: null, sptrans_id: null, feed_source_id: null, ...record,
+  })) } };
 }
 
 function seedLines(): void {
   if (seededLines) return;
-  listingPage(1).flush({ data: { current_page: 1, last_page: 2, total: firstPage.length + secondPage.length, data: firstPage } });
-  listingPage(2).flush({ data: { current_page: 2, last_page: 2, total: firstPage.length + secondPage.length, data: secondPage } });
+  http.expectOne(listingUrl).flush(catalogEnvelope(operationalRecords));
   fixture.detectChanges();
   seededLines = true;
 }
@@ -463,16 +465,14 @@ test('exibe falha real do job e encerra a consulta', () => {
   }
 });
 
-test('percorre páginas, agrupa sentidos, ordena o catálogo e carrega GTFS só ao consultar', () => {
+test('carrega o catálogo uma vez, agrupa sentidos, ordena e consulta GTFS sob demanda', () => {
   expect(query('[role="status"]').textContent).toContain('Carregando catálogo');
-  const first = listingPage(1);
-  expect(first.request.params.keys().sort()).toEqual(['page', 'per_page']);
-  expect(first.request.params.get('per_page')).toBe('100');
-  first.flush({ data: { current_page: 1, last_page: 2, total: firstPage.length + secondPage.length, data: firstPage } });
+  const request = http.expectOne(listingUrl);
+  expect(request.request.method).toBe('GET');
+  expect(request.request.params.keys()).toEqual([]);
+  request.flush(catalogEnvelope(operationalRecords));
   fixture.detectChanges();
-  expect(query('.studio-search').textContent).toContain('Carregando páginas (1/2)');
-  listingPage(2).flush({ data: { current_page: 2, last_page: 2, total: firstPage.length + secondPage.length, data: secondPage } });
-  fixture.detectChanges();
+  http.expectNone((pending) => pending.url.startsWith('/api/v1/admin/gtfs/routes/'));
 
   const labels = Array.from(query<HTMLSelectElement>('#gtfs-line').options).map((option) => option.textContent?.trim());
   expect(labels).toEqual([
@@ -498,21 +498,21 @@ test('percorre páginas, agrupa sentidos, ordena o catálogo e carrega GTFS só 
 });
 
 test('distingue catálogo vazio de falha de API e permite tentar novamente', () => {
-  listingPage(1).flush({}, { status: 503, statusText: 'Unavailable' });
+  http.expectOne(listingUrl).flush({}, { status: 503, statusText: 'Unavailable' });
   fixture.detectChanges();
   expect(query('[role="alert"]').textContent).toContain('Falha ao carregar o catálogo de linhas');
   clickButton('Tentar novamente');
-  listingPage(1).flush({ data: { current_page: 1, last_page: 1, total: 0, data: [] } });
+  http.expectOne(listingUrl).flush(catalogEnvelope([]));
   fixture.detectChanges();
   expect(query('[role="status"]').textContent).toContain('catálogo de linhas está vazio');
   expect(button('Consultar GTFS').disabled).toBe(true);
 });
 
 test('usa filtro local e distingue códigos iguais de fontes diferentes', () => {
-  listingPage(1).flush({ data: { current_page: 1, last_page: 1, total: firstPage.length + secondPage.length + 1, data: [
-    ...firstPage, ...secondPage,
+  http.expectOne(listingUrl).flush(catalogEnvelope([
+    ...operationalRecords,
     { id: 120, code, provider: 'outra-fonte', origin: 'Praça Central', destination: 'São Bento' },
-  ] } });
+  ]));
   fixture.detectChanges();
   const options = () => Array.from(query<HTMLSelectElement>('#gtfs-line').options).map((item) => item.textContent?.trim());
   expect(options().filter((item) => item?.startsWith(code + ' —'))).toEqual([
@@ -537,12 +537,34 @@ test('mantém linhas operacionais visíveis quando o catálogo GTFS não tem dad
   expect(query('section[aria-labelledby="operational-lines"]').textContent).toContain('Sentido indeterminado');
 });
 
-test('sinaliza catálogo incompleto quando registros repetidos entre páginas divergem do total', () => {
-  listingPage(1).flush({ data: { current_page: 1, last_page: 2, total: 2, data: [firstPage[0]] } });
-  listingPage(2).flush({ data: { current_page: 2, last_page: 2, total: 2, data: [firstPage[0]] } });
+test.each([
+  { total: 2, message: 'diverge do total informado' },
+  { total: 1, message: 'registros duplicados' },
+])('sinaliza duplicação no catálogo com total $total', ({ total, message }) => {
+  http.expectOne(listingUrl).flush(catalogEnvelope([operationalRecords[0], operationalRecords[0]], total));
   fixture.detectChanges();
-  expect(query('[role="alert"]').textContent).toContain('diverge do total informado');
+  expect(query('[role="alert"]').textContent).toContain(message);
   expect(query<HTMLSelectElement>('#gtfs-line').options).toHaveLength(2);
+});
+
+test('preserva sentidos operacionais e separa feeds distintos do mesmo provedor', () => {
+  http.expectOne(listingUrl).flush(catalogEnvelope([
+    { id: 11, code, provider: 'gtfs', feed_source_id: 50, origin: 'A', destination: 'B' },
+    { id: 12, code, provider: 'gtfs', feed_source_id: 50, origin: 'B', destination: 'A' },
+    { id: 21, code, provider: 'gtfs', feed_source_id: 51, origin: 'C', destination: 'D' },
+  ]));
+  fixture.detectChanges();
+
+  const options = query<HTMLSelectElement>('#gtfs-line').options;
+  expect(Array.from(options).map((option) => option.textContent?.trim())).toEqual([
+    'Selecione uma linha', '91A-02 — A / B · Fonte 50', '91A-02 — C / D · Fonte 51',
+  ]);
+  changeSelect('#gtfs-line', options[1].value);
+  http.expectNone(url);
+  clickButton('Consultar GTFS');
+  http.expectOne(url).flush({ data: { ...catalog, lines: [semanticLine(12, 'B', 'A')] } });
+  fixture.detectChanges();
+  expect(query('#catalog-title').textContent).toContain(code);
 });
 
 function metadata(label: string): string | null | undefined {
@@ -571,10 +593,9 @@ test.each(semanticReferenceCases)('preserva a semântica oficial no catálogo e 
   const lines = reference.directions.map((line) => semanticLine(line.id, line.origin, line.destination, {
     code: reference.code, cl: line.cl, sl: line.sl, ...reference.raw,
   }));
-  listingPage(1).flush({ data: { current_page: 1, last_page: 1, total: lines.length,
-    data: lines.map((line) => ({ id: line.id, code: line.code, sptrans_id: line.cl,
-      origin: line.tp, destination: line.ts })),
-  } });
+  http.expectOne(listingUrl).flush(catalogEnvelope(lines.map((line) => ({
+    id: line.id, code: line.code, sptrans_id: line.cl, origin: line.tp, destination: line.ts,
+  }))));
   fixture.detectChanges();
   selectLine(reference.code);
   clickButton('Consultar GTFS');

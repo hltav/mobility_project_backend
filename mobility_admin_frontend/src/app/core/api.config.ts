@@ -16,3 +16,7 @@ export function gtfsDerivedPreviewBase(apiBase: string): string {
 export function operationalLinesUrl(apiBase: string): string {
   return apiBase.replace(/\/$/, '') + '/lines';
 }
+
+export function operationalLineCatalogUrl(apiBase: string): string {
+  return gtfsStudioBase(apiBase) + '/catalog/lines';
+}
