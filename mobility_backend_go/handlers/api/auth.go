@@ -1,7 +1,9 @@
 package api
 
 import (
+	"log/slog"
 	"net/http"
+	"time"
 
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -10,6 +12,7 @@ import (
 
 	"app/models"
 	"app/services"
+	"app/support/stopprofile"
 )
 
 type loginForm struct {
@@ -44,18 +47,32 @@ func emailRules(email *string, extra ...validation.Rule) validation.FieldRules {
 }
 
 func Login(r *web.Request) *web.Response {
+	started := time.Now()
+	ctx, profile := stopprofile.Start(r.Context())
+	r = r.WithContext(ctx)
+	defer func() {
+		slog.InfoContext(ctx, "login profile", "total_ms", stopprofile.Milliseconds(time.Since(started)), "stages_ms", profile.Milliseconds)
+	}()
+
+	finish := profile.Time("validation")
 	form, err := r.Validate[loginForm]()
+	finish()
 	if err != nil {
 		return web.Fail(err)
 	}
+	finish = profile.Time("auth_service")
 	auth, err := services.From(r).Auth.Login(r, form.Email, form.Password)
+	finish()
 	if err != nil {
 		return web.Fail(err)
 	}
 	if auth == nil {
 		return message(http.StatusUnauthorized, "Credenciais inválidas.")
 	}
-	return success("Login realizado com sucesso.", auth)
+	finish = profile.Time("response_build")
+	response := success("Login realizado com sucesso.", auth)
+	finish()
+	return response
 }
 
 func Register(r *web.Request) *web.Response {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"time"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -14,9 +15,12 @@ import (
 	"go.laravel.com/str"
 
 	"app/models"
+	"app/support/stopprofile"
 )
 
 const sanctumUserType = "App\\Models\\User"
+
+const sanctumTokenLifetime = 7 * 24 * time.Hour
 
 type Auth struct {
 	TokenPrefix string
@@ -35,7 +39,10 @@ type GoogleUser struct {
 }
 
 func (a Auth) Login(ctx context.Context, email, password string) (*Authentication, error) {
+	profile := stopprofile.From(ctx)
+	finish := profile.Time("user_lookup")
 	user, err := model.Query[models.User]().WhereEq("email", email).First(ctx)
+	finish()
 	if err != nil {
 		if _, missing := errors.AsType[*db.NotFoundError](err); !missing {
 			return nil, err
@@ -45,14 +52,19 @@ func (a Auth) Login(ctx context.Context, email, password string) (*Authenticatio
 	if user.Password != nil {
 		hashed = *user.Password
 	}
+	finish = profile.Time("password_verify")
 	verified, verifyErr := From(ctx).Passwords.Verify(ctx, password, hashed)
+	finish()
 	if verifyErr != nil {
 		return nil, verifyErr
 	}
 	if !verified {
 		return nil, nil
 	}
-	return a.issueToken(ctx, user)
+	finish = profile.Time("token_issue")
+	result, err := a.issueToken(ctx, user)
+	finish()
+	return result, err
 }
 
 func (a Auth) LoginWithGoogle(ctx context.Context, google GoogleUser) (*Authentication, error) {
@@ -96,6 +108,7 @@ func (a Auth) issueToken(ctx context.Context, user models.User) (*Authentication
 	id, err := db.Table("public.personal_access_tokens").InsertGetID(ctx, db.Values{
 		"tokenable_type": sanctumUserType, "tokenable_id": user.ID, "name": "api-token",
 		"token": digest, "abilities": `["*"]`, "created_at": now, "updated_at": now,
+		"expires_at": now.Add(sanctumTokenLifetime),
 	})
 	if err != nil {
 		return nil, err

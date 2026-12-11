@@ -1,6 +1,7 @@
 package services
 
 import (
+	"app/support/stopprofile"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -116,19 +117,29 @@ func (p *Passwords) Verify(ctx context.Context, password, phc string) (bool, err
 }
 
 func (p *Passwords) key(ctx context.Context, password string, salt []byte, params argonParameters, size int) ([]byte, error) {
+	profile := stopprofile.From(ctx)
+	finish := profile.Time("argon_slot_wait")
 	select {
 	case p.slots <- struct{}{}:
+		finish()
 		defer func() { <-p.slots }()
 	case <-ctx.Done():
+		finish()
 		return nil, ctx.Err()
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	// Argon2 cannot be interrupted once started. Retain the slot until it completes.
+	finish = profile.Time("password_hmac")
 	mac := hmac.New(sha256.New, p.pepper[:])
 	_, _ = mac.Write([]byte(password))
-	digest := p.derive(mac.Sum(nil), salt, params.iterations, params.memory, params.parallelism, uint32(size))
+	input := mac.Sum(nil)
+	finish()
+
+	finish = profile.Time("argon2id")
+	digest := p.derive(input, salt, params.iterations, params.memory, params.parallelism, uint32(size))
+	finish()
 	return digest, ctx.Err()
 }
 

@@ -26,7 +26,13 @@ func TestPasswordPepperRequiredAtStartup(t *testing.T) {
 		{"invalid hex", strings.Repeat("g1", 32)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			settings := map[string]string{"APP_ENV": "testing", "APP_BASE_PATH": t.TempDir()}
+			settings := map[string]string{"ARGON2ID_MEMORY_KIB": "24576",
+				"ARGON2ID_ITERATIONS":     "2",
+				"ARGON2ID_PARALLELISM":    "2",
+				"ARGON2ID_SALT_BYTES":     "16",
+				"ARGON2ID_HASH_BYTES":     "32",
+				"ARGON2ID_MAX_CONCURRENT": "2",
+				"APP_ENV":                 "testing", "APP_BASE_PATH": t.TempDir()}
 			if test.value != "" {
 				settings["PASSWORD_PEPPER"] = test.value
 			}
@@ -60,7 +66,13 @@ func TestPasswordAuthArgon2idHTTP(t *testing.T) {
 	dsn.RawQuery = url.Values{"host": {socket}, "port": {"55461"}, "sslmode": {"disable"}}.Encode()
 	options := bootstrap.Options()
 	options.Env = config.NewEnv(map[string]string{
-		"APP_ENV": "testing", "PASSWORD_PEPPER": fixtures.PasswordPepper, "APP_BASE_PATH": t.TempDir(), "DATABASE_URL": dsn.String(),
+		"ARGON2ID_MEMORY_KIB":     "24576",
+		"ARGON2ID_ITERATIONS":     "2",
+		"ARGON2ID_PARALLELISM":    "2",
+		"ARGON2ID_SALT_BYTES":     "16",
+		"ARGON2ID_HASH_BYTES":     "32",
+		"ARGON2ID_MAX_CONCURRENT": "2",
+		"APP_ENV":                 "testing", "PASSWORD_PEPPER": fixtures.PasswordPepper, "APP_BASE_PATH": t.TempDir(), "DATABASE_URL": dsn.String(),
 		"SESSION_DRIVER": "memory", "CACHE_STORE": "memory", "QUEUE_CONNECTION": "sync", "OTEL_SDK_DISABLED": "true",
 	})
 	client := laraveltest.New(t, options)
@@ -75,7 +87,7 @@ func TestPasswordAuthArgon2idHTTP(t *testing.T) {
 		"name": "Argon test user", "email": email, "password": password, "password_confirmation": password,
 	}).AssertStatus(201)
 	user, err := model.Query[models.User]().WhereEq("email", email).First(ctx)
-	if err != nil || user.Password == nil || !strings.HasPrefix(*user.Password, "$argon2id$v=19$m=32768,t=3,p=1$") {
+	if err != nil || user.Password == nil || !strings.HasPrefix(*user.Password, "$argon2id$v=19$m=24576,t=2,p=2$") {
 		t.Fatal("registration did not persist the expected PHC hash")
 	}
 
