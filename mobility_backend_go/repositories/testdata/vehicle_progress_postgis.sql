@@ -4,9 +4,27 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE SCHEMA gtfs;
 CREATE SCHEMA ingest;
-CREATE ROLE mobility_app NOLOGIN;
-CREATE ROLE mobility_importer NOLOGIN;
-CREATE ROLE ope68_progress_denied NOLOGIN;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mobility_app') THEN
+        CREATE ROLE mobility_app NOLOGIN;
+    END IF;
+END;
+$$;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mobility_importer') THEN
+        CREATE ROLE mobility_importer NOLOGIN;
+    END IF;
+END;
+$$;
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ope68_progress_denied') THEN
+        CREATE ROLE ope68_progress_denied NOLOGIN;
+    END IF;
+END;
+$$;
 
 CREATE TABLE public.line_route_mappings (
   id bigint PRIMARY KEY, line_id bigint, feed_version_id bigint, route_id bigint, pattern_id bigint,
@@ -14,8 +32,17 @@ CREATE TABLE public.line_route_mappings (
 );
 CREATE TABLE gtfs.journey_patterns (
   feed_version_id bigint, route_id bigint, id bigint, gtfs_direction_id smallint,
-  headsign text, shape_id bigint, UNIQUE(feed_version_id,route_id,id)
+  headsign text, shape_id bigint,
+  UNIQUE(feed_version_id,route_id,id),
+  UNIQUE(feed_version_id,id)
 );
+ALTER TABLE gtfs.journey_patterns
+ADD COLUMN fingerprint_sha256 char(64)
+GENERATED ALWAYS AS (
+    md5(feed_version_id::text || ':' || id::text) ||
+    md5(id::text || ':' || feed_version_id::text)
+) STORED;
+
 CREATE TABLE gtfs.routes (feed_version_id bigint, id bigint, gtfs_route_id text, UNIQUE(feed_version_id,id));
 CREATE TABLE gtfs.shapes (
   feed_version_id bigint, id bigint, gtfs_shape_id text, geometry_status text,

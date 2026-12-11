@@ -4,6 +4,7 @@
 !go.sum
 !**/*.go
 !repositories/stop_reference_candidates.sql
+!database/migrations/sql/*.up.sql
 !resources/views/**/*.html
 
 **/*_test.go

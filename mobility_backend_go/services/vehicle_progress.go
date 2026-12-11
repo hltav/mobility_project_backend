@@ -38,13 +38,7 @@ type vehicleProgressSources struct {
 	now        func() time.Time
 }
 
-func (s VehicleProgressService) ForOperationalLine(ctx context.Context, line models.Line) (VehicleProgressResult, error) {
-	finishEligibility := stopprofile.From(ctx).Time("eligibility")
-	rows, err := (repositories.JourneyPattern{}).ForStopProgress(ctx, line.ID)
-	finishEligibility()
-	if err != nil {
-		return VehicleProgressResult{}, err
-	}
+func (s VehicleProgressService) ForOperationalLine(ctx context.Context, line models.Line, rows []repositories.ProgressMapping, vehiclePrefix *string) (VehicleProgressResult, error) {
 	patterns := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		patterns = append(patterns, map[string]any{
@@ -53,25 +47,26 @@ func (s VehicleProgressService) ForOperationalLine(ctx context.Context, line mod
 			"operationally_eligible": row.OperationallyEligible,
 		})
 	}
-	return s.ForLine(ctx, line, patterns, false)
+	return s.ForLine(ctx, line, patterns, false, vehiclePrefix)
 }
 
-func (s VehicleProgressService) ForLine(ctx context.Context, line models.Line, patterns []map[string]any, preview bool) (VehicleProgressResult, error) {
+func (s VehicleProgressService) ForLine(ctx context.Context, line models.Line, patterns []map[string]any, preview bool, vehiclePrefix *string) (VehicleProgressResult, error) {
 	return s.forLine(ctx, line, patterns, preview, vehicleProgressSources{
 		snapshot:   (Valkey{}).GetVehicleSnapshot,
 		project:    (repositories.VehicleProgress{}).Project,
 		codes:      (repositories.OperationalStop{}).ConfirmedPatternCodes,
 		prediction: (Valkey{}).GetPredictionSnapshot,
 		now:        func() time.Time { return date.Now(ctx).UTC() },
-	})
+	}, vehiclePrefix)
 }
 
-func (s VehicleProgressService) forLine(ctx context.Context, line models.Line, patterns []map[string]any, preview bool, sources vehicleProgressSources) (VehicleProgressResult, error) {
+func (s VehicleProgressService) forLine(ctx context.Context, line models.Line, patterns []map[string]any, preview bool, sources vehicleProgressSources, vehiclePrefix *string) (VehicleProgressResult, error) {
 	profile := stopprofile.From(ctx)
 	finishSnapshot := profile.Time("vehicle_snapshot")
 	snapshot := sources.snapshot(ctx, defaultValue(line.SPTransID, 0))
 	finishSnapshot()
 	profile.Count("snapshot_entries", len(snapshot))
+	snapshot = filterVehicleSnapshot(snapshot, vehiclePrefix)
 	profile.Count("patterns", len(patterns))
 	profile.Count("processor_http_calls", 0)
 	finishFiltering := profile.Time("observation_filtering")
@@ -281,4 +276,24 @@ func applyPredictionDependencyFailure(vehicle map[string]any) {
 	for _, stop := range stops {
 		stop["eta"], stop["eta_minutes"], stop["eta_status"] = eta, nil, "unavailable"
 	}
+}
+
+func filterVehicleSnapshot(
+	snapshot []models.VehicleObservation,
+	vehiclePrefix *string,
+) []models.VehicleObservation {
+	if vehiclePrefix == nil || snapshot == nil {
+		return snapshot
+	}
+
+	filtered := make([]models.VehicleObservation, 0, 1)
+
+	for _, sample := range snapshot {
+		if sample.Prefix != nil &&
+			*sample.Prefix == *vehiclePrefix {
+			filtered = append(filtered, sample)
+		}
+	}
+
+	return filtered
 }

@@ -90,7 +90,7 @@ func TestVehicleProgressUsesOnePredictionSnapshotAndPreservesETAOrder(t *testing
 	}
 	service := VehicleProgressService{}
 	ctx, profile := stopprofile.Start(t.Context())
-	out, err := service.forLine(ctx, line, []map[string]any{pattern}, false, sources)
+	out, err := service.forLine(ctx, line, []map[string]any{pattern}, false, sources, nil)
 	if err != nil || len(out.Vehicles) != 1 {
 		t.Fatalf("vehicle progress = %v, %v", out, err)
 	}
@@ -116,14 +116,14 @@ func TestVehicleProgressUsesOnePredictionSnapshotAndPreservesETAOrder(t *testing
 		t.Fatalf("wrong ETA priority or request count: %v", out)
 	}
 
-	out, err = service.forLine(t.Context(), line, []map[string]any{pattern}, true, sources)
+	out, err = service.forLine(t.Context(), line, []map[string]any{pattern}, true, sources, nil)
 	if err != nil || reads != 1 || codes != 1 || out.Vehicles[0]["match_status"] != "provisional" {
 		t.Fatalf("preview should use projections alone: %v, %v", out, err)
 	}
 	sources.codes = func(context.Context, int64, int64, int, int64, int64) (map[int]repositories.PatternCode, error) {
 		return nil, errors.New("fixture database unavailable")
 	}
-	out, err = service.forLine(t.Context(), line, []map[string]any{pattern}, false, sources)
+	out, err = service.forLine(t.Context(), line, []map[string]any{pattern}, false, sources, nil)
 	if err != nil || reads != 1 || out.Vehicles[0]["match_status"] != "matched" ||
 		etaMap(out.Vehicles[0]["eta"])["reason"] != "prediction_dependencies_unavailable" {
 		t.Fatalf("ETA failure changed progress: %v, %v", out, err)
@@ -149,7 +149,7 @@ func TestVehicleProgressSnapshotAvailabilityAndFreshness(t *testing.T) {
 				return models.DecodeVehicleSnapshot([]byte(tc.snapshot))
 			},
 		}
-		out, err := (VehicleProgressService{}).forLine(t.Context(), line, []map[string]any{pattern}, false, sources)
+		out, err := (VehicleProgressService{}).forLine(t.Context(), line, []map[string]any{pattern}, false, sources, nil)
 		reason := defaultValue(out.Reason, "")
 		if len(out.Vehicles) > 0 {
 			reason = etaText(out.Vehicles[0]["confidence_reason"])

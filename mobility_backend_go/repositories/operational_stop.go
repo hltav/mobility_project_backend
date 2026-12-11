@@ -24,20 +24,49 @@ type confirmedPatternRow struct {
 }
 
 const confirmedPatternCodesQuery = `WITH linked AS (
-            SELECT DISTINCT o.pattern_sequence,o.gtfs_stop_pk,o.gtfs_stop_id,cp.sptrans_stop_code AS cp
-            FROM public.lines l
-            JOIN gtfs.operational_journey_pattern_occurrences o ON o.line_id=l.id AND o.source_kind='gtfs_schedule'
-            JOIN public.stop_source_references g ON (g.feed_version_id,g.gtfs_stop_pk)=(o.feed_version_id,o.gtfs_stop_pk)
-              AND g.external_stop_id=o.gtfs_stop_id AND g.source_kind='gtfs' AND g.status='confirmed' AND g.provider=o.feed_provider
-            JOIN public.stop_source_references cp ON cp.stop_id=g.stop_id AND cp.source_kind='sptrans'
-              AND cp.provider='sptrans' AND cp.status='confirmed'
-            JOIN public.line_stop_sources ls ON ls.line_id=l.id AND ls.stop_id=cp.stop_id
-              AND ls.source='sptrans' AND ls.status='confirmed' AND ls.feed_version_id IS NULL
-              AND ls.external_line_id=l.sptrans_line_id::text AND ls.external_stop_id=cp.external_stop_id
-            WHERE l.id=? AND l.provider='sptrans' AND l.sptrans_line_id=? AND l.sptrans_direction=?
-              AND o.feed_version_id=? AND o.pattern_id=?
-        ) SELECT *,count(*) OVER (PARTITION BY pattern_sequence) AS codes,
-            count(*) OVER (PARTITION BY cp) AS occurrences FROM linked`
+    SELECT DISTINCT
+        o.pattern_sequence,
+        o.gtfs_stop_pk,
+        o.gtfs_stop_id,
+        cp.sptrans_stop_code AS cp
+    FROM public.lines l
+    JOIN gtfs.operational_journey_pattern_occurrences o
+      ON o.line_id = l.id
+     AND o.source_kind = 'gtfs_schedule'
+    JOIN public.stop_source_references g
+      ON (g.feed_version_id, g.gtfs_stop_pk) =
+         (o.feed_version_id, o.gtfs_stop_pk)
+     AND g.external_stop_id = o.gtfs_stop_id
+     AND g.source_kind = 'gtfs'
+     AND g.status = 'confirmed'
+     AND g.provider = o.feed_provider
+    JOIN public.stop_source_references cp
+      ON cp.stop_id = g.stop_id
+     AND cp.source_kind = 'sptrans'
+     AND cp.provider = 'sptrans'
+     AND cp.status = 'confirmed'
+    WHERE l.id = ?
+      AND l.provider = 'sptrans'
+      AND l.sptrans_line_id = ?
+      AND l.sptrans_direction = ?
+      AND o.feed_version_id = ?
+      AND o.pattern_id = ?
+      AND EXISTS (
+          SELECT 1
+          FROM public.line_stop_sources ls
+          WHERE ls.line_id = l.id
+            AND ls.stop_id = cp.stop_id
+            AND ls.source = 'sptrans'
+            AND ls.status = 'confirmed'
+            AND ls.feed_version_id IS NULL
+            AND ls.external_line_id = l.sptrans_line_id::text
+            AND ls.external_stop_id = cp.external_stop_id
+      )
+)
+SELECT *,
+    count(*) OVER (PARTITION BY pattern_sequence) AS codes,
+    count(*) OVER (PARTITION BY cp) AS occurrences
+FROM linked`
 
 func (OperationalStop) ConfirmedPatternCodes(ctx context.Context, lineID, cl int64, direction int, feed, pattern int64) (map[int]PatternCode, error) {
 	rows, err := selectStopProgressLookup[confirmedPatternRow](ctx, confirmedPatternCodesQuery, lineID, cl, direction, feed, pattern)

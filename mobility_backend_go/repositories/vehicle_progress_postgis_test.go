@@ -33,7 +33,8 @@ func TestVehicleProgressPostGIS(t *testing.T) {
 	conn, err := db.Open(db.Config{
 		URL: dsn.String(), MaxConnections: 1,
 		Listener: func(ctx context.Context, query db.ExecutedQuery) {
-			if cancel, ok := ctx.Value(cancelProjectionAfterSettings{}).(context.CancelFunc); ok && query.SQL == projectionPlannerSettings {
+			if cancel, ok := ctx.Value(cancelProjectionAfterSettings{}).(context.CancelFunc); ok && (query.SQL == projectionPlannerSettings ||
+				query.SQL == officialJourneyPatternsPlanner) {
 				cancel()
 			}
 		},
@@ -69,6 +70,16 @@ func TestVehicleProgressPostGIS(t *testing.T) {
 	execute(t, read(canonical+"operational_journey_pattern_geometry.up.sql"))
 	execute(t, read(canonical+"operational_vehicle_progress_geometry.up.sql"))
 
+	const prepared = "../database/migrations/sql/"
+	for _, migration := range []string{
+		"prepared_pattern_geometry.up.sql",
+		"prepare_pattern_geometry.up.sql",
+		"prepared_geometry_permissions.up.sql",
+		"prepared_geometry_views.up.sql",
+	} {
+		execute(t, read(prepared+migration))
+	}
+
 	type plannerSettings struct{ JoinLimit, FromLimit, PlanMode string }
 	settings := func(t *testing.T, ctx context.Context) plannerSettings {
 		t.Helper()
@@ -80,6 +91,23 @@ func TestVehicleProgressPostGIS(t *testing.T) {
 		}
 		return result
 	}
+	t.Run("line_eligibility_join", func(t *testing.T) {
+		testStopProgressJoin(t, ctx)
+	})
+
+	t.Run("prepared_equivalence", func(t *testing.T) {
+		discard := errors.New("discard prepared equivalence fixture")
+
+		err := db.Transaction(ctx, func(tx context.Context) error {
+			testPreparedProjection(t, tx)
+			return discard
+		})
+
+		if !errors.Is(err, discard) {
+			t.Fatal(err)
+		}
+	})
+
 	initial := settings(t, ctx)
 	repo := VehicleProgress{}
 	patterns := []ProjectionPattern{
@@ -181,7 +209,9 @@ func TestVehicleProgressPostGIS(t *testing.T) {
 			}
 			last := readPrepared()
 			if last.PID != firstPrepared.PID || last.Name != firstPrepared.Name ||
-				last.GenericPlans != 3 || last.CustomPlans != 0 || readPlanningCount() != 1 {
+				last.GenericPlans-firstPrepared.GenericPlans != 2 ||
+				last.CustomPlans != firstPrepared.CustomPlans ||
+				last.CustomPlans != 0 || readPlanningCount() != 1 {
 				t.Fatalf("expected one planning and three generic executions on the same connection: first=%+v last=%+v planning=%d", firstPrepared, last, readPlanningCount())
 			}
 			t.Log("pg_stat_statements and pg_prepared_statements: one planning for three generic executions")

@@ -14,27 +14,44 @@ func VehicleProgress(r *web.Request) *web.Response {
 	if invalid := prohibitQuery(r, "feed_version_id", "pattern_id", "direction"); invalid != nil {
 		return invalid
 	}
+
+	var query struct {
+		VehiclePrefix *string `json:"vehicle_prefix"`
+	}
+
+	if err := r.QueryInto(&query); err != nil {
+		return queryFailure(err)
+	}
+
 	id, err := r.PathInt("id")
 	if err != nil {
 		return web.Fail(err)
 	}
+
 	profile := stopprofile.From(r)
-	finishLine := profile.Time("line_lookup")
-	line, err := (repositories.Line{}).FindByID(r, id)
+
+	finishLine := profile.Time("line_and_eligibility")
+	line, mappings, err := (repositories.Line{}).FindForStopProgress(r, id)
 	finishLine()
+
 	if err != nil {
 		return web.Fail(err)
 	}
+
 	if line == nil {
 		return web.Abort(http.StatusNotFound)
 	}
-	out, err := (services.VehicleProgressService{}).ForOperationalLine(r, *line)
+
+	out, err := (services.VehicleProgressService{}).ForOperationalLine(r, *line, mappings, query.VehiclePrefix)
+
 	if err != nil {
 		return web.Fail(err)
 	}
+
 	finishJSON := profile.Time("serialization")
 	response := data(out)
 	finishJSON()
+
 	return noStore(response)
 }
 
@@ -89,7 +106,7 @@ func VehicleProgressPreview(r *web.Request) *web.Response {
 		}
 	}
 	finishEligibility()
-	out, err := (services.VehicleProgressService{}).ForLine(r, *line, selected, true)
+	out, err := (services.VehicleProgressService{}).ForLine(r, *line, selected, true, nil)
 	if err != nil {
 		return web.Fail(err)
 	}

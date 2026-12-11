@@ -59,6 +59,9 @@ func (VehicleProgress) Project(ctx context.Context, patterns []ProjectionPattern
 		paths, occurrences = previewPaths, previewOccurrences
 	}
 	query := fmt.Sprintf(projectionSQL, paths, occurrences)
+	if !preview {
+		query = preparedProjectionSQL
+	}
 	nested := db.InTransaction(ctx)
 	profile := stopprofile.From(ctx)
 	finishBegin := profile.Time("project_begin")
@@ -72,11 +75,40 @@ func (VehicleProgress) Project(ctx context.Context, patterns []ProjectionPattern
 		}
 		finishSQL := profile.Time("project_select")
 		defer finishSQL()
-		return db.Select[Projection](txCtx, query, string(patternJSON), string(observationJSON))
+		rows, err := db.Select[Projection](
+			txCtx,
+			query,
+			string(patternJSON),
+			string(observationJSON),
+		)
+
+		if err != nil {
+			return nil, err
+		}
+
+		// Preserve o comportamento anterior quando a preparação
+		// não estiver disponível para todos os percursos solicitados.
+		if !preview && len(rows) != len(patterns)*len(observations) {
+			profile.Count("prepared_geometry_fallback", 1)
+
+			return db.Select[Projection](
+				txCtx,
+				fmt.Sprintf(
+					projectionSQL,
+					operationalPaths,
+					operationalOccurrences,
+				),
+				string(patternJSON),
+				string(observationJSON),
+			)
+		}
+
+		return rows, nil
 	})
 }
 
-const projectionPlannerSettings = `SET LOCAL join_collapse_limit = 4;
+const projectionPlannerSettings = `SET LOCAL jit = off;
+SET LOCAL join_collapse_limit = 4;
 SET LOCAL from_collapse_limit = 4;
 SET LOCAL plan_cache_mode = force_generic_plan`
 
