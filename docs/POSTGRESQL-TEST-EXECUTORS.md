@@ -1,9 +1,6 @@
 # Executores PostgreSQL isolados — P0.4O.2
 
-Configuração preparada; nenhum Docker, SQL, banco, role ou migration foi executado nesta fase.
-Usar somente docker-compose.postgresql-test.yml, projeto open-transit-tests, sem combinar
-com os Compose principal/infra. A configuração externa de testes não deve ser um .env real
-da aplicação. Logins e senhas precisam ser novos e exclusivos; não reutilizar produção.
+Use `docker/compose.test.yml` com `--env-file` exclusivo de testes. O projeto `open-transit-tests` usa rede interna e volume próprios, com PostgreSQL acessível apenas aos serviços desse projeto. Os targets em `dockerfiles/` usam a raiz como contexto de build. Os executores montam somente paths selecionados em modo leitura e recebem senhas por arquivos de secrets dedicados.
 
 ## Provisionamento posterior obrigatório
 
@@ -39,21 +36,22 @@ Somente após configuração exclusiva, provisionamento do marcador, logins/gran
 
 ```sh
 # Diagnóstico: não abre conexão, não executa testes.
-docker compose --env-file /caminho/config-exclusiva-testes -f docker-compose.postgresql-test.yml run --rm --no-deps laravel-tests php --version
-docker compose --env-file /caminho/config-exclusiva-testes -f docker-compose.postgresql-test.yml run --rm --no-deps processor-tests go version
+docker compose --env-file /caminho/config-exclusiva-testes -f docker/compose.test.yml run --rm --no-deps laravel-tests php --version
+docker compose --env-file /caminho/config-exclusiva-testes -f docker/compose.test.yml run --rm --no-deps processor-tests go version
 
 # Instalação explícita, com marcador já existente; repetir para o outro banco permitido.
-docker compose --env-file /caminho/config-exclusiva-testes -f docker-compose.postgresql-test.yml run --rm --no-deps -e TEST_PG_EXECUTE=1 -e TEST_PG_PROVISION=1 schema-tools php artisan schema:install-postgresql --force
+docker compose --env-file /caminho/config-exclusiva-testes -f docker/compose.test.yml run --rm --no-deps -e TEST_PG_EXECUTE=1 -e TEST_PG_PROVISION=1 schema-tools php artisan schema:install-postgresql --force
 
-docker compose --env-file /caminho/config-exclusiva-testes -f docker-compose.postgresql-test.yml run --rm --no-deps -e TEST_PG_EXECUTE=1 laravel-tests php vendor/bin/phpunit --configuration phpunit.postgresql.xml
-docker compose --env-file /caminho/config-exclusiva-testes -f docker-compose.postgresql-test.yml run --rm --no-deps -e TEST_PG_EXECUTE=1 processor-tests go test ./...
+docker compose --env-file /caminho/config-exclusiva-testes -f docker/compose.test.yml run --rm --no-deps -e TEST_PG_EXECUTE=1 laravel-tests php vendor/bin/phpunit --configuration phpunit.postgresql.xml
+docker compose --env-file /caminho/config-exclusiva-testes -f docker/compose.test.yml run --rm --no-deps -e TEST_PG_EXECUTE=1 processor-tests go test ./...
 ```
 
 O Go preflight usa `go run ./cmd/checktestcluster` com dependências já presentes no target
 processor-tools e GOFLAGS=-mod=readonly. Não altera o módulo nem carrega dotenv.
 
-Os scripts antigos compartilhados agora recusam comandos de banco do Compose legado:
-usar o ambiente isolado e seus opt-ins. Scripts de startup de produção não foram alterados.
+O executor histórico `processor-tools` corresponde a `processor-tests`, que mantém o target `processor-tools` e executa `go test` mediante opt-in. O antigo executor `postgres-tools` tem suas responsabilidades no `laravel-tests` (PHPUnit) e no `schema-tools` (provisionamento manual), ambos com o target `postgres-tools`. Esses comandos passam pelo preflight de identidade do cluster. Os diagnósticos de versão continuam disponíveis. Use caminhos absolutos para os arquivos de segredos.
+
+As integrações do Laravel Go exigem fixtures próprias via socket Unix (`SANCTUM_FIXTURE_SOCKET` e `OPE68_FIXTURE_SOCKET`) ou PostgreSQL descartável para `laraveltest.RefreshDatabase`. O projeto Compose de testes atual cobre os executores históricos do Processor e do PHP. Veja os pré-requisitos da suíte Go no [guia do módulo](../mobility_backend_go/README.md).
 
 ## Limites
 
@@ -73,7 +71,7 @@ Rodar os blocos em ordem, na mesma sessão Bash. O primeiro prepara um projeto d
 
 ```bash
 set -euo pipefail
-cd /tmp/open-transit-ope45-worktree
+# Execute a partir da raiz do checkout atual.
 umask 077
 export OPE45_TEST_ENV="$HOME/.config/open-transit/ope45-test.env"
 ope45_secrets="$(dirname "$OPE45_TEST_ENV")/ope45-secrets"
@@ -111,7 +109,7 @@ for secret in "$TEST_PG_ADMIN_PASSWORD_FILE" "$TEST_PG_LARAVEL_PASSWORD_FILE" "$
 done
 
 ope45_compose() {
-  docker compose -p open-transit-tests-ope45 --env-file "$OPE45_TEST_ENV" -f docker-compose.postgresql-test.yml "$@"
+  docker compose -p open-transit-tests-ope45 --env-file "$OPE45_TEST_ENV" -f docker/compose.test.yml "$@"
 }
 ope45_psql() {
   local db="$1"

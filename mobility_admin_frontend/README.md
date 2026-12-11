@@ -1,6 +1,6 @@
 # OpenTransit Admin
 
-Aplicação administrativa desktop-first para engenharia e operação de dados de mobilidade. Inclui autenticação administrativa pelo Laravel, Dashboard demonstrativo e a estrutura inicial do GTFS Studio.
+Aplicação administrativa desktop-first para engenharia e operação de dados de mobilidade. Inclui autenticação administrativa pelo Laravel Go, Dashboard demonstrativo e a estrutura inicial do GTFS Studio.
 
 ## Execução local
 
@@ -12,7 +12,7 @@ npm ci
 npm start
 ```
 
-O Angular serve em [localhost:4201](http://localhost:4201). O proxy local encaminha `/api/**` ao Laravel em `http://localhost:8000`. Para apontar a uma instância Laravel já disponível, use `OPENTRANSIT_LARAVEL_ORIGIN=http://localhost:8000 npm start`, ajustando o endereço conforme necessário.
+O Angular serve em [localhost:4201](http://localhost:4201). O proxy encaminha `/api/**` ao Laravel Go em `http://127.0.0.1:8000`. Defina `OPENTRANSIT_LARAVEL_ORIGIN` ao iniciar o Angular se precisar apontar para outra instância. Na raiz do repositório, `docker compose up -d --build` carrega o módulo `docker/compose.backend-go.yml`. Veja o [guia do backend Go](../BACKEND_GO.md).
 
 ```sh
 npm test
@@ -23,7 +23,7 @@ O build estático fica em `dist/opentransit-admin/browser/`. Na hospedagem, conf
 
 ## Acesso administrativo
 
-Abra [localhost:4201/login](http://localhost:4201/login) e use uma conta Laravel existente cujo ID esteja em `GTFS_STUDIO_ADMIN_IDS`. O GTFS Studio deve estar habilitado em um ambiente `local` ou `testing`. Após a confirmação pelo Laravel, a aplicação abre o Dashboard. O botão **Sair** solicita ao Laravel a revogação dos tokens da conta.
+Abra [localhost:4201/login](http://localhost:4201/login) e use uma conta Laravel existente cujo ID esteja em `BACKEND_GO_GTFS_STUDIO_ADMIN_IDS`. Configure `BACKEND_GO_GTFS_STUDIO_ENABLED` no Compose. O GTFS Studio deve estar habilitado em um ambiente `local` ou `testing`. Após a confirmação pelo Laravel, a aplicação abre o Dashboard. O botão **Sair** solicita ao Laravel a revogação dos tokens da conta.
 
 - Dashboard com indicadores e tabela de atividade demonstrativos.
 - GTFS Studio com catálogo autenticado de linhas, seleção de pattern e visualização de geometria e paradas. Inclui editor, prévia, salvamento de normalização e acompanhamento do job.

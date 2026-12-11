@@ -1,5 +1,7 @@
 # OPE-38 P2A.2 — PhpRedis no runtime Laravel
 
+> Registro histórico. Os comandos Docker desta etapa são obsoletos. Consulte o [guia atual](../README.md) e a [operação do Processor](../PROCESSOR.md).
+
 ## Causa e alteração
 
 Diagnóstico de runtime fornecido pelo operador: client=phpredis, prefix vazio, DB 0, PhpRedis e Predis ausentes. A chave buses:line:2506 existe no Valkey. O erro Class "Redis" not found ocorre porque o cliente selecionado requer uma extensão não instalada; o prefixo não é a causa comprovada neste ambiente.

@@ -1,0 +1,54 @@
+services:
+  processor:
+    build:
+      context: .
+      dockerfile: dockerfiles/processor.Dockerfile
+      target: runtime
+    container_name: mobility_processor
+    ports:
+      - "8080:8080"
+
+    environment:
+      PORT: "8080"
+
+      DB_CONNECTION: "${PGSQL_CONNECTION:?}"
+      DB_HOST: "${PGSQL_HOST:?}"
+      DB_PORT: "${PGSQL_PORT:?}"
+      DB_DATABASE: "${PGSQL_DATABASE:?}"
+      DB_USERNAME: "${PGSQL_USERNAME:?}"
+      DB_PASSWORD: "${PGSQL_PASSWORD:?}"
+
+      PGSQL_HOST: "${PGSQL_HOST:?}"
+      PGSQL_PORT: "${PGSQL_PORT:?}"
+      PGSQL_DATABASE: "${PGSQL_DATABASE:?}"
+      PGSQL_USERNAME: "${PGSQL_USERNAME:?}"
+      PGSQL_PASSWORD: "${PGSQL_PASSWORD:?}"
+
+      VALKEY_HOST: "${VALKEY_HOST:-valkey}"
+      VALKEY_PORT: "${VALKEY_PORT:-6379}"
+
+      SPTRANS_API_TOKEN: "${SPTRANS_API_TOKEN:-}"
+      PROCESSOR_ADMIN_TOKEN: "${PROCESSOR_ADMIN_TOKEN:-}"
+      PROCESSOR_STOPS_ALLOWED_CLS: "${PROCESSOR_STOPS_ALLOWED_CLS:-}"
+      SPTRANS_PREDICTIONS_ENABLED: "${SPTRANS_PREDICTIONS_ENABLED:-false}"
+      GTFS_STUDIO_ENABLED: "${GTFS_STUDIO_ENABLED:-false}"
+      GTFS_STUDIO_SOURCE_DIR: /gtfs-studio/source
+      SPTRANS_API_BASE_URL: "${SPTRANS_API_BASE_URL:-https://api.olhovivo.sptrans.com.br/v2.1}"
+
+    volumes:
+      - type: bind
+        source: "${GTFS_STUDIO_SOURCE_DIR:-./mobility_processor/data/sptrans_gtfs_ope38_derived}"
+        target: /gtfs-studio/source
+        read_only: true
+        bind:
+          create_host_path: false
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+    networks:
+      - mobility
+      - postgresql

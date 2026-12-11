@@ -1,5 +1,7 @@
 # Arquitetura
 
+O proxy local usa a API Laravel Go em `http://127.0.0.1:8000`, publicada pelo módulo Compose `backend-go`. Para configurar o proxy do Angular e a conta administrativa, consulte o [README do Admin](../README.md). Os registros abaixo descrevem os contratos e verificações de suas respectivas etapas.
+
 O OpenTransit Admin é uma SPA Angular 21 independente. O bootstrap standalone registra o Router e o HttpClient. O TypeScript e os templates usam checagem strict. O Angular Build produz os arquivos estáticos e integra o Vitest. O Tailwind 4 é processado pelo PostCSS.
 
 | Diretório | Responsabilidade |

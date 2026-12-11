@@ -46,3 +46,5 @@ O deslocamento das janelas de frequência é a diferença entre a partida inicia
 A configuração 1014-10 usa a hipótese visual da ocorrência 41 e vértice 580, ainda sem confirmação por GPS. As duas pernas experimentais têm 41 e 40 ocorrências, 580 e 573 vértices, aproximadamente 15.016 m e 15.047 m e deslocamentos de frequência de 0 e 3.320 segundos. Para 1015-10 o relatório identifica candidatura e nenhum corte está configurado. Para 1016-10 a linha 17 tem confirmação no inventário e a linha 18 tem candidato independente com evidência temporal insuficiente.
 
 A publicação futura requer um feed isolado, correspondência dos 902 vínculos existentes por identidade externa e fingerprint com os novos IDs, revalidação de direção, variante e vigência, comparação de cobertura e revisão GPS dos derivados. O diretório produzido serve para inspeção e importação isolada.
+
+Para execução Docker do serviço e ferramentas de GTFS, consulte o [guia do Processor](../../../PROCESSOR.md).
